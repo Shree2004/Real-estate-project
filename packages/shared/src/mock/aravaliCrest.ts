@@ -74,12 +74,12 @@ const unitTypes = [
 const typicalSlots: FloorSlot[] = [
   { code: 'A', wing: 0, unitTypeId: 'ut-3bhk', side: 'Park side', facing: 'North-West' },
   { code: 'B', wing: 0, unitTypeId: 'ut-2bhk', side: 'City side', facing: 'North-East' },
-  { code: 'C', wing: 1, unitTypeId: 'ut-4bhk', side: 'City side', facing: 'East' },
-  { code: 'D', wing: 1, unitTypeId: 'ut-3bhk', side: 'Garden side', facing: 'South-East' },
+  { code: 'C', wing: 1, unitTypeId: 'ut-4bhk', side: 'City side', facing: 'South-East' },
+  { code: 'D', wing: 1, unitTypeId: 'ut-3bhk', side: 'Garden side', facing: 'South-West' },
 ];
 const penthouseSlots: FloorSlot[] = [
-  { code: 'P1', wing: 0, unitTypeId: 'ut-ph', side: 'Park side', facing: 'North-West' },
-  { code: 'P2', wing: 1, unitTypeId: 'ut-ph', side: 'City side', facing: 'South-East' },
+  { code: 'P1', wing: 0, unitTypeId: 'ut-ph', side: 'Park side', facing: 'West' },
+  { code: 'P2', wing: 1, unitTypeId: 'ut-ph', side: 'City side', facing: 'East' },
 ];
 
 const floorPlates: FloorPlate[] = [

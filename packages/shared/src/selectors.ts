@@ -27,6 +27,29 @@ export function floorSummary(project: Project, towerId: string, floorNumber: num
   };
 }
 
+/**
+ * The same home (same position on the plate) on the nearest floor where it is
+ * still available; ties go to the higher floor. Null when it's sold everywhere.
+ */
+export function nearestOpenFloor(project: Project, towerId: string, slotCode: string, floorNumber: number): number | null {
+  let best: number | null = null;
+  for (const u of project.units) {
+    if (u.towerId !== towerId || u.slotCode !== slotCode || u.status !== 'available' || u.floorNumber === floorNumber) continue;
+    const d = Math.abs(u.floorNumber - floorNumber);
+    const bd = best === null ? Infinity : Math.abs(best - floorNumber);
+    if (d < bd || (d === bd && u.floorNumber > (best ?? 0))) best = u.floorNumber;
+  }
+  return best;
+}
+
+/** "North-West" → "NW". */
+export function facingShort(facing: string): string {
+  return facing
+    .split('-')
+    .map((w) => w[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
 /** ₹1,23,45,678 → "₹1.23 Cr"; below a crore → "₹85.4 L". */
 export function formatINR(value: number): string {
   if (value >= 1e7) return `₹${(value / 1e7).toFixed(2)} Cr`;
