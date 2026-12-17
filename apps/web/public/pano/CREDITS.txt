@@ -1,0 +1,11 @@
+Sample 360° interiors for the demo walk-through, from Poly Haven (polyhaven.com), CC0 (public domain).
+Resized to 4096×2048 (and 1024×512 previews). Replace with the client's own renders per room.
+
+living        cayley_interior
+master-bed    relax_inn_seaview_suite
+bedroom       hotel_room
+kitchen       kiara_interior
+bath          en_suite
+master-bath   modern_bathroom
+foyer         small_empty_house
+study         poly_haven_studio

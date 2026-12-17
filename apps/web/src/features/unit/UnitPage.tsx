@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { mirrorLayout, nearestOpenFloor, roomSize, type Side } from '@re/shared';
-import { useProject } from '../../data/useProject';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { nearestOpenFloor, roomSize } from '@re/shared';
+import { useHome, useMedia } from './hooks';
+import { Person } from './icons';
+import { roomSlugs } from './walk';
 import { Brand, HomeHeader, HomeTabs, MiniPlan, type HomeInfo } from './UnitPanel';
 import type { ViewCommand, ViewMove } from './Dollhouse';
 
@@ -10,17 +12,6 @@ import type { ViewCommand, ViewMove } from './Dollhouse';
 const Dollhouse = lazy(() => import('./Dollhouse'));
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-
-function useMedia(query: string) {
-  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const m = window.matchMedia(query);
-    const on = () => setMatch(m.matches);
-    m.addEventListener('change', on);
-    return () => m.removeEventListener('change', on);
-  }, [query]);
-  return match;
-}
 
 function Tool({ label, on, onClick, children }: { label: string; on?: boolean; onClick: () => void; children: ReactNode }) {
   return (
@@ -57,23 +48,10 @@ function Loading() {
 
 /** S3 — one home in 3D, with its details. */
 export function UnitPage() {
-  const { unit: id } = useParams();
-  const [params] = useSearchParams();
   const navigate = useNavigate();
-  const project = useProject();
   const phone = useMedia('(max-width: 767px)');
-
-  const unit = project.units.find((u) => u.id === id);
-  const tower = unit && project.towers.find((t) => t.id === unit.towerId);
-  const plate = unit && tower && project.floorPlates.find((p) => p.id === tower.floors[unit.floorNumber - 1]?.floorPlateId);
-  const slot = plate?.slots.find((s) => s.code === unit?.slotCode);
-  const type = unit && project.unitTypes.find((t) => t.id === unit.unitTypeId);
-  const layout = useMemo(
-    () => (type?.layout ? mirrorLayout(type.layout, !!slot?.place?.mirrorX, !!slot?.place?.mirrorY) : null),
-    [type, slot],
-  );
-  const view = params.get('view');
-  const query = `tower=${tower?.id}${view !== null ? `&view=${view}` : ''}`;
+  const { project, unit, tower, slot, type, layout, query, edges } = useHome();
+  const id = unit?.id;
 
   const [hovered, setHovered] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -96,7 +74,6 @@ export function UnitPage() {
   const rooms = [...layout.rooms, ...layout.outdoor];
   const freeOn = unit.status === 'sold' ? nearestOpenFloor(project, tower.id, unit.slotCode, unit.floorNumber) : null;
   const info: HomeInfo = { unit, type, towerName: tower.name, side: slot?.side ?? '', facing: slot?.facing ?? '', freeOn };
-  const edges: Record<Side, string> = plate?.layout?.edges ?? { top: 'North', right: 'East', bottom: 'South', left: 'West' };
   const neighbours = project.units.filter((u) => u.towerId === tower.id && u.floorNumber === unit.floorNumber);
   const at = neighbours.findIndex((u) => u.id === unit.id);
   const goHome = (d: number) => {
@@ -112,6 +89,13 @@ export function UnitPage() {
     setSelected(i);
     send({ type: 'room', index: i });
     if (i !== null) setMode('angle');
+  };
+  // Glide into the room, then step inside it.
+  const walk = (i: number) => {
+    const go = () => navigate(`/unit/${unit.id}/walk/${roomSlugs(layout)[i]}?${query}`);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return go();
+    pick(i);
+    setTimeout(go, 750);
   };
   const share = async () => {
     try {
@@ -139,6 +123,7 @@ export function UnitPage() {
           command={command}
           onHeading={setHeading}
           compact={phone}
+          onWalk={walk}
         />
       </Suspense>
     </div>
@@ -189,7 +174,16 @@ export function UnitPage() {
             <span className="block text-[13.5px] font-semibold text-white">{picked.name}</span>
             <span className="block text-[11px] text-white/55 tabular-nums">{roomSize(picked)}</span>
           </span>
-          <span className="rounded-lg border border-white/10 px-3 py-2 text-[11px] text-white/55">360° walk-through · Step 4</span>
+          {selected !== null && selected < layout.rooms.length ? (
+            <button
+              onClick={() => walk(selected)}
+              className="flex h-9 items-center gap-2 rounded-lg bg-brass-400 px-3 text-[12px] font-bold text-ink-950 transition-colors hover:bg-brass-300"
+            >
+              <Person size={13} /> Walk in 360°
+            </button>
+          ) : (
+            <span className="rounded-lg border border-white/10 px-3 py-2 text-[11px] text-white/55">Open to the sky</span>
+          )}
           <button onClick={() => pick(null)} aria-label="Back to the whole home" className="grid size-8 place-items-center rounded-lg text-white/60 hover:bg-white/10 hover:text-white">
             ✕
           </button>
@@ -315,7 +309,7 @@ export function UnitPage() {
             style={{ background: 'radial-gradient(85% 80% at 50% 40%, #223050, #0d1423 78%)' }}
           >
             {stage}
-            <p className="pointer-events-none absolute top-4 left-5 text-[11px] text-white/40">Drag to turn · scroll to zoom · click a room</p>
+            <p className="pointer-events-none absolute top-4 left-5 text-[11px] text-white/40">Drag to turn · scroll to zoom · tap a person to step inside</p>
             <div className="absolute top-4 right-4">{compass}</div>
             <MiniPlan className="absolute bottom-4 left-4 w-[190px]" layout={layout} active={active} onHover={setHovered} onPick={(i) => pick(i === selected ? null : i)} />
             <div className="absolute inset-x-0 bottom-5 flex justify-center">{roomChip}</div>

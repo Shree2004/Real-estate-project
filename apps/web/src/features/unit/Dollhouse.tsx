@@ -3,6 +3,8 @@ import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber';
 import { CameraControls, ContactShadows, Environment, Lightformer, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import { bounds, contains, innerPoint, isRect, roomSize, windowSides, type LayoutRoom, type Side, type UnitLayout } from '@re/shared';
+import { Projector, type Anchor } from './Projector';
+import { Person } from './icons';
 import { buildRailings, buildWalls, furnish, toPlan, WALL_H, type Piece, type WallPiece } from './model';
 
 /**
@@ -26,6 +28,8 @@ export interface DollhouseProps {
   /** Camera heading, radians (for the compass). */
   onHeading?: (rad: number) => void;
   compact?: boolean;
+  /** Step inside a room (index into rooms) for the 360° walk-through. */
+  onWalk?: (i: number) => void;
 }
 
 // ---------------------------------------------------------------- textures
@@ -262,28 +266,6 @@ function Highlight({ room, W, H, strong }: { room: LayoutRoom; W: number; H: num
   );
 }
 
-/** Labels are plain HTML over the canvas; this keeps each one over its point in the scene. */
-interface Anchor {
-  el: HTMLDivElement | null;
-  pos: THREE.Vector3;
-  /** Shown only while this side faces the camera (labels behind the model would sit on top of it). */
-  normal?: THREE.Vector3;
-}
-function Projector({ anchors }: { anchors: React.RefObject<Anchor[]> }) {
-  const v = useMemo(() => new THREE.Vector3(), []);
-  const d = useMemo(() => new THREE.Vector3(), []);
-  useFrame(({ camera, size }) => {
-    for (const a of anchors.current) {
-      if (!a?.el) continue;
-      const facing = !a.normal || d.copy(camera.position).sub(a.pos).setY(0).dot(a.normal) > 0;
-      v.copy(a.pos).project(camera);
-      a.el.style.transform = `translate(${((v.x + 1) / 2) * size.width}px, ${((1 - v.y) / 2) * size.height}px)`;
-      a.el.style.visibility = v.z < 1 && facing ? 'visible' : 'hidden';
-    }
-  });
-  return null;
-}
-
 /** Sides of the home with windows on its outer walls. */
 function viewSides(layout: UnitLayout): Side[] {
   const [W, H] = layout.size;
@@ -393,6 +375,29 @@ export default function Dollhouse(props: DollhouseProps) {
         </div>
       ),
     })),
+    // A person on each room's floor: step inside it.
+    ...(props.onWalk
+      ? layout.rooms.map((r, i) => {
+          const [x, y] = innerPoint(r.outline);
+          return {
+            key: `walk-${i}`,
+            pos: new THREE.Vector3(x - W / 2, 0.8, y - H / 2 + 1.2),
+            normal: undefined,
+            body: (
+              <button
+                aria-label={`Walk into ${r.name}`}
+                title={`Walk into ${r.name}`}
+                onClick={() => props.onWalk?.(i)}
+                onPointerEnter={() => props.onHover(i)}
+                onPointerLeave={() => props.onHover(null)}
+                className={`pointer-events-auto grid place-items-center rounded-full bg-brass-300 text-ink-950 shadow-[0_4px_14px_rgba(0,0,0,.45)] ring-2 ring-white/85 transition-transform duration-200 hover:scale-[1.18] ${compact ? 'size-6' : 'size-7'}`}
+              >
+                <Person size={compact ? 13 : 15} />
+              </button>
+            ),
+          };
+        })
+      : []),
     {
       key: 'room',
       pos: roomPos,

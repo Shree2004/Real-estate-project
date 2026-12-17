@@ -8,17 +8,17 @@ import { draftOpenings, rectOutline, type LayoutRoom, type Opening, type PlateLa
  */
 
 const kindOf = (name: string): RoomKind =>
-  /Foyer|Hall/.test(name)
+  /Foyer|Hall/i.test(name)
     ? 'foyer'
-    : /Bath|Powder/.test(name)
+    : /Bath|Powder/i.test(name)
       ? 'bath'
-      : /Kitchen/.test(name)
+      : /Kitchen/i.test(name)
         ? 'kitchen'
-        : /Living/.test(name)
+        : /Living/i.test(name)
           ? 'living'
-          : /Study/.test(name)
+          : /Study/i.test(name)
             ? 'study'
-            : /Balcony|Terrace/.test(name)
+            : /Balcony|Terrace/i.test(name)
               ? 'outdoor'
               : 'bedroom';
 
