@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { floorSummary, nearestOpenFloor, type Project, type Tower } from '@re/shared';
-import { NavBar } from '../../components/NavBar';
+import { floorSummary, nearestOpenFloor, type Project, type Tower, type UnitStatus } from '@re/shared';
 import { useProject } from '../../data/useProject';
-import { FloorPlan, type PlanHome } from './FloorPlan';
-import { FloorPanel, HomeCard, MobileSheet, type Home } from './FloorPanel';
+import { PlanArt, PlanOverlay } from './FloorPlan';
+import { FloorPager, HomeCard, Marker, MobileSheet, Sidebar, Toolbar, TowerPicker, type Home } from './FloorPanel';
 import { drawingFor, type FloorDrawing } from './plans';
 
 const EASE = [0.22, 1, 0.36, 1] as const;
+const ALL: UnitStatus[] = ['available', 'hold', 'sold'];
 
 function useMedia(query: string) {
   const [match, setMatch] = useState(() => window.matchMedia(query).matches);
@@ -69,7 +69,7 @@ function homesOn(project: Project, tower: Tower, n: number): Home[] {
   });
 }
 
-/** S2 — one floor of a tower as a plan, homes tinted by status. */
+/** S2 — one floor of a tower as a rendered plan, with its homes beside it. */
 export function FloorPage() {
   const project = useProject();
   const { floor } = useParams();
@@ -93,9 +93,36 @@ export function FloorPage() {
   const [picked, setPicked] = useState<string | null>(null);
   const active = phone ? picked : hovered;
   const activeHome = homes.find((h) => h.slotCode === active) ?? null;
+  const [collapsed, setCollapsed] = useState(false);
+
+  // ---- filters ----
+  const [shown, setShown] = useState<Set<UnitStatus>>(() => new Set(ALL));
+  const [types, setTypes] = useState<Set<string>>(() => new Set());
+  const toggle = <T,>(set: Set<T>, v: T) => {
+    const next = new Set(set);
+    if (next.has(v)) next.delete(v);
+    else next.add(v);
+    return next;
+  };
+  const dimmed = useMemo(
+    () => new Set(homes.filter((h) => !shown.has(h.status) || (types.size > 0 && !types.has(h.unitTypeId))).map((h) => h.slotCode)),
+    [homes, shown, types],
+  );
+  const typeChips = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const h of homes) seen.set(h.unitTypeId, h.type.name);
+    return [...seen].map(([id, name]) => ({ id, name, on: types.has(id) }));
+  }, [homes, types]);
 
   // ---- moving about ----
-  const query = (t: string = tower.id) => `tower=${t}${view !== null ? `&view=${view}` : ''}`;
+  const viewFor = (t: Tower) => {
+    const i = project.views?.findIndex((v) => v.towerId === t.id) ?? -1;
+    return i >= 0 ? String(i) : view;
+  };
+  const query = (t: Tower = tower) => {
+    const v = t.id === tower.id ? view : viewFor(t);
+    return `tower=${t.id}${v !== null ? `&view=${v}` : ''}`;
+  };
   const dir = useRef(0);
   /** Go to another floor; `focus` picks out one home there (the one a sold home pointed to). */
   const goFloor = useCallback(
@@ -109,6 +136,13 @@ export function FloorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [n, tower, view, navigate],
   );
+  const goTower = (t: Tower) => {
+    if (t.id === tower.id) return;
+    dir.current = 0;
+    setHoveredNow(null);
+    setPicked(null);
+    navigate(`/floor/${Math.min(n, t.floors.length)}?${query(t)}`, { replace: true });
+  };
   const openHome = useCallback(
     (h: Home) => {
       if (h.status === 'sold') {
@@ -127,6 +161,7 @@ export function FloorPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       if (e.key === 'ArrowUp') goFloor(n + 1);
       else if (e.key === 'ArrowDown') goFloor(n - 1);
       else if (e.key === 'Escape') back();
@@ -144,160 +179,199 @@ export function FloorPage() {
     else openHome(h);
   };
 
-  // ---- the sheet ----
+  // ---- the plan ----
   const aspect = drawing.width / drawing.height;
   const [fitRef, fit] = useFit(aspect);
-  const planHomes = useMemo(
-    () => Object.fromEntries(homes.map((h): [string, PlanHome] => [h.slotCode, { id: h.id, code: h.slotCode, status: h.status, carpetArea: h.type.carpetArea }])),
-    [homes],
-  );
-  const title = `${tower.name} · Floor ${n} · ${plate?.name ?? ''}`;
+  const status = useMemo(() => Object.fromEntries(homes.map((h) => [h.slotCode, h.status])), [homes]);
+  const k = fit.w / drawing.width;
 
-  // Hover card beside the home, over the far side of the lobby.
+  // Card beside the picked home's marker, on the side with more room.
   let cardPos: { left?: number; right?: number; top: number } | null = null;
   const unitDrawn = drawing.units.find((u) => u.code === active);
   if (!phone && unitDrawn && fit.w) {
-    const k = fit.w / drawing.width;
-    const leftSide = unitDrawn.rect.x + unitDrawn.rect.w / 2 < drawing.width / 2;
-    const cy = (unitDrawn.rect.y + unitDrawn.rect.h / 2) * k;
-    const top = Math.min(Math.max(cy, 120), fit.h - 120);
-    cardPos = leftSide ? { left: (drawing.lobby.x + drawing.lobby.w + 14) * k, top } : { right: fit.w - (drawing.lobby.x - 14) * k, top };
+    const px = unitDrawn.badge.x * k;
+    const py = unitDrawn.badge.y * k;
+    const top = Math.min(Math.max(py, 140), fit.h - 140);
+    // Outside of the home (away from the lobby, where the other markers sit), if it fits.
+    const outer = px < fit.w / 2 ? px - 34 - 252 >= -12 : px + 34 + 252 <= fit.w + 12;
+    const toLeft = px < fit.w / 2 ? outer : !outer;
+    cardPos = toLeft ? { right: fit.w - px + 34, top } : { left: px + 34, top };
   }
 
   if (!valid) return <Navigate to={backTo} replace />;
 
   // Arrives as the tower's zoom ends: the plate lies tilted like seen from the street, then turns flat.
-  const tilt = { opacity: 0, rotateX: 52, scale: 0.86, y: 70, filter: 'blur(6px)' };
+  const tilt = { opacity: 0, rotateX: 50, scale: 0.86, y: 60, filter: 'blur(6px)' };
   const flat = { opacity: 1, rotateX: 0, scale: 1, y: 0, filter: 'blur(0px)' };
   const slide = {
-    enter: (d: number) => ({ opacity: 0, y: d * -46 }),
-    center: { opacity: 1, y: 0 },
-    exit: (d: number) => ({ opacity: 0, y: d * 46 }),
+    enter: (d: number) => ({ opacity: 0, y: d * -40, scale: d ? 1 : 0.97 }),
+    center: { opacity: 1, y: 0, scale: 1 },
+    exit: (d: number) => ({ opacity: 0, y: d * 40, scale: d ? 1 : 1.02 }),
   };
 
-  return (
-    <div className="relative h-full w-full overflow-hidden bg-ink-900">
-      {/* Backdrop: deep blue with the warm light of the floor we flew into. */}
-      <motion.div
-        aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(70% 60% at 62% 52%, rgba(240,207,150,.13), transparent 70%), radial-gradient(120% 90% at 50% 0%, #14203a, #0a0f1c 70%)',
-        }}
-        initial={{ opacity: 0.6, scale: 1.15 }}
-        animate={{ opacity: leaving ? 0 : 1, scale: 1 }}
-        transition={{ duration: 1.1, ease: EASE }}
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 opacity-[0.07]"
-        style={{
-          backgroundImage: 'linear-gradient(rgba(255,255,255,.5) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.5) 1px, transparent 1px)',
-          backgroundSize: '48px 48px',
-          maskImage: 'radial-gradient(70% 70% at 60% 50%, black, transparent)',
-        }}
-      />
-
-      <motion.div animate={{ opacity: leaving ? 0 : 1 }} transition={{ duration: 0.4 }}>
-        <NavBar project={project} />
-      </motion.div>
-
-      {/* The plan sheet. */}
-      <div
-        className="absolute flex items-center justify-center"
-        style={
-          phone
-            ? { left: 8, right: 8, top: 118, bottom: 'calc(max(0.5rem, env(safe-area-inset-bottom)) + 300px)' }
-            : { left: 'clamp(380px, 30vw, 470px)', right: 'clamp(24px, 4vw, 72px)', top: 104, bottom: 40 }
-        }
-      >
-        <div ref={fitRef} className="absolute inset-0" />
+  const plan = (
+    <motion.div
+      className="relative"
+      style={{ width: fit.w, height: fit.h, transformPerspective: 1600, transformOrigin: '50% 80%' }}
+      initial={reduced ? { opacity: 0 } : tilt}
+      animate={leaving ? (reduced ? { opacity: 0 } : tilt) : flat}
+      transition={leaving ? { duration: 0.6, ease: [0.55, 0, 0.75, 0.2] } : { duration: 1.3, delay: 0.1, ease: [0.25, 0.75, 0.3, 1] }}
+      onAnimationComplete={() => leaving && finishLeaving()}
+    >
+      <AnimatePresence initial={false} custom={dir.current} mode="popLayout">
         <motion.div
-          className="relative"
-          style={{ width: fit.w, height: fit.h, transformPerspective: 1600, transformOrigin: '50% 80%' }}
-          initial={reduced ? { opacity: 0 } : tilt}
-          animate={leaving ? (reduced ? { opacity: 0 } : tilt) : flat}
-          transition={leaving ? { duration: 0.65, ease: [0.55, 0, 0.75, 0.2] } : { duration: 1.3, delay: 0.05, ease: [0.25, 0.75, 0.3, 1] }}
-          onAnimationComplete={() => leaving && finishLeaving()}
+          key={`${tower.id}:${n}`}
+          className="absolute inset-0"
+          custom={dir.current}
+          variants={slide}
+          initial="enter"
+          animate="center"
+          exit="exit"
+          transition={{ duration: 0.45, ease: EASE }}
         >
-          <div
-            className="absolute inset-0 rounded-[22px] shadow-[0_40px_90px_-30px_rgba(0,0,0,.75)]"
-            style={{ background: '#f7f5f0', boxShadow: '0 40px 90px -30px rgba(0,0,0,.75), inset 0 0 0 1px rgba(0,0,0,.05)' }}
-          />
-          <div className="absolute inset-0 overflow-hidden rounded-[22px]">
-            <AnimatePresence initial={false} custom={dir.current} mode="popLayout">
-              <motion.div
-                key={`${tower.id}:${n}`}
-                className="absolute inset-0"
-                custom={dir.current}
-                variants={slide}
-                initial="enter"
-                animate="center"
-                exit="exit"
-                transition={{ duration: 0.45, ease: EASE }}
-              >
-                <FloorPlan
-                  drawing={drawing}
-                  homes={planHomes}
-                  active={active}
-                  compact={phone}
-                  title={title}
-                  onHover={setHovered}
-                  onPick={pickOnPlan}
-                />
-              </motion.div>
-            </AnimatePresence>
-          </div>
-          <AnimatePresence>
-            {cardPos && activeHome && !leaving && (
-              <motion.div
-                key="card"
-                className="absolute z-10 w-[252px] -translate-y-1/2"
-                style={cardPos}
-                initial={{ opacity: 0, scale: 0.96 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ duration: 0.18 }}
-                onPointerEnter={() => setHovered(activeHome.slotCode)}
-                onPointerLeave={() => setHovered(null)}
-              >
-                <HomeCard home={activeHome} onOpen={openHome} />
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <PlanArt drawing={drawing} compact={phone} />
+          <PlanOverlay drawing={drawing} status={status} dimmed={dimmed} active={active} onHover={setHovered} onPick={pickOnPlan} />
+          {homes.map((h) => {
+            const u = drawing.units.find((x) => x.code === h.slotCode);
+            if (!u) return null;
+            return (
+              <div key={h.id} className="absolute" style={{ left: `${(u.badge.x / drawing.width) * 100}%`, top: `${(u.badge.y / drawing.height) * 100}%` }}>
+                <Marker h={h} on={active === h.slotCode} dim={dimmed.has(h.slotCode)} small={phone} onHover={setHovered} onPick={(x) => pickOnPlan(x.slotCode)} />
+              </div>
+            );
+          })}
         </motion.div>
-      </div>
+      </AnimatePresence>
+      <AnimatePresence>
+        {cardPos && activeHome && !leaving && (
+          <motion.div
+            key="card"
+            className="absolute z-10 w-[252px] -translate-y-1/2"
+            style={cardPos}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.18 }}
+            onPointerEnter={() => setHovered(activeHome.slotCode)}
+            onPointerLeave={() => setHovered(null)}
+          >
+            <HomeCard home={activeHome} onOpen={openHome} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
 
-      {summary &&
-        (phone ? (
+  const backdrop = (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-0"
+      style={{ background: 'radial-gradient(90% 70% at 70% 30%, #17223a, #080d18 75%)' }}
+    />
+  );
+
+  if (phone) {
+    return (
+      <div className="relative h-full w-full overflow-hidden bg-ink-950">
+        {backdrop}
+        <motion.div
+          className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: leaving ? 0 : 1 }}
+          transition={{ duration: 0.5, delay: leaving ? 0 : 0.3 }}
+        >
+          <button onClick={back} aria-label="Back to the tower" className="glass grid size-10 shrink-0 place-items-center rounded-full text-white">
+            ←
+          </button>
+          <FloorPager n={n} total={tower.floors.length} onFloor={goFloor} compact />
+          <TowerPicker towers={project.towers} tower={tower} onPick={goTower} compact />
+        </motion.div>
+        <div className="absolute inset-x-2 top-16" style={{ bottom: 'calc(max(0.5rem, env(safe-area-inset-bottom)) + 300px)' }}>
+          <div ref={fitRef} className="absolute inset-0" />
+          <div className="absolute inset-0 flex items-center justify-center">{plan}</div>
+        </div>
+        {summary && (
           <MobileSheet
-            tower={tower}
-            project={project}
             summary={summary}
             homes={homes}
             picked={activeHome}
             onPick={(h) => (picked === h.slotCode ? openHome(h) : setPicked(h.slotCode))}
             onOpen={openHome}
-            onFloor={goFloor}
-            onBack={back}
             leaving={leaving}
           />
-        ) : (
-          <FloorPanel
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-ink-950">
+      {backdrop}
+      <motion.div
+        className="absolute inset-3 flex overflow-hidden rounded-[28px] border border-white/[0.07] lg:inset-4"
+        style={{ background: 'linear-gradient(160deg, #111b30, #0a1120 70%)', boxShadow: '0 40px 120px -40px rgba(0,0,0,.8)' }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: leaving ? 0 : 1 }}
+        transition={{ duration: leaving ? 0.5 : 0.6, delay: leaving ? 0.15 : 0 }}
+      >
+        {/* Left: the homes. */}
+        <motion.aside
+          className="relative shrink-0 overflow-hidden border-r border-white/[0.07]"
+          initial={false}
+          animate={{ width: collapsed ? 0 : 304 }}
+          transition={{ duration: 0.45, ease: EASE }}
+        >
+          {summary && (
+            <motion.div initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: 0.3, ease: EASE }} className="h-full">
+              <Sidebar
+                project={project}
+                tower={tower}
+                summary={summary}
+                plateName={plate?.name ?? ''}
+                homes={homes}
+                active={active}
+                types={typeChips}
+                onHover={setHovered}
+                onOpen={openHome}
+                onBack={back}
+                onToggleType={(id) => setTypes((s) => toggle(s, id))}
+                onClearTypes={() => setTypes(new Set())}
+              />
+            </motion.div>
+          )}
+        </motion.aside>
+
+        {/* Right: the floor. */}
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <button
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? 'Show the homes list' : 'Hide the homes list'}
+            className="absolute top-1/2 -left-3.5 z-30 grid size-7 -translate-y-1/2 place-items-center rounded-full bg-brass-400 text-ink-950 shadow-[0_6px_16px_-4px_rgba(0,0,0,.6)] transition-colors hover:bg-brass-300"
+            style={collapsed ? { left: 8 } : undefined}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" style={{ transform: `rotate(${collapsed ? 180 : 0}deg)`, transition: 'transform .3s' }}>
+              <path d="M7.5 2.5 4 6l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <Toolbar
+            towers={project.towers}
             tower={tower}
-            project={project}
-            summary={summary}
-            plateName={plate?.name ?? ''}
-            homes={homes}
-            active={active}
-            onHover={setHovered}
-            onOpen={openHome}
+            n={n}
             onFloor={goFloor}
-            onBack={back}
-            leaving={leaving}
+            onTower={goTower}
+            shown={shown}
+            onToggleStatus={(st) => setShown((s) => toggle(s, st))}
+            onResetStatus={() => setShown(new Set(ALL))}
           />
-        ))}
+          <div
+            className="relative mx-5 mb-5 min-h-0 flex-1 overflow-hidden rounded-[22px] border border-white/[0.06]"
+            style={{ background: 'radial-gradient(85% 80% at 45% 35%, #1d2840, #0d1423 78%)' }}
+          >
+            <div ref={fitRef} className="absolute inset-6" />
+            <div className="absolute inset-6 flex items-center justify-center">{plan}</div>
+          </div>
+        </div>
+      </motion.div>
     </div>
   );
 }

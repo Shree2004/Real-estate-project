@@ -1,306 +1,381 @@
 import { memo } from 'react';
 import type { UnitStatus } from '@re/shared';
+import { furnish, MAT, roomFacades } from './furniture';
 import type { FloorDrawing, PlanRoom, PlanUnit, Rect, Side } from './plans';
 
-export interface PlanHome {
-  id: string;
-  code: string;
-  status: UnitStatus;
-  carpetArea: number;
+/**
+ * The floor as a rendered model seen from above: timber and stone floors,
+ * raised walls that cast shadows, glass in the windows, furniture in every
+ * room. Drawn once per floor (it never changes on hover); the hover layer
+ * sits on top of it.
+ */
+
+const WALL = '#f3eee6';
+const GLASS = '#9fbccb';
+const LABEL = '#6a6157';
+const SLAB = '#d4cabb';
+
+const T_ROOM = 4.5;
+const T_UNIT = 7;
+const T_OUTER = 11;
+
+function Defs() {
+  return (
+    <defs>
+      <pattern id="fp-wood" width="72" height="18" patternUnits="userSpaceOnUse">
+        <rect width="72" height="18" fill="#c7a782" />
+        <rect y="9" width="72" height="9" fill="#c3a27c" />
+        <line x1="0" x2="72" y1="9" y2="9" stroke="rgba(90,60,30,.16)" strokeWidth="0.7" />
+        <line x1="0" x2="72" y1="18" y2="18" stroke="rgba(90,60,30,.16)" strokeWidth="0.7" />
+        <line x1="26" x2="26" y1="0" y2="9" stroke="rgba(90,60,30,.14)" strokeWidth="0.7" />
+        <line x1="58" x2="58" y1="9" y2="18" stroke="rgba(90,60,30,.14)" strokeWidth="0.7" />
+      </pattern>
+      <pattern id="fp-stone" width="30" height="30" patternUnits="userSpaceOnUse">
+        <rect width="30" height="30" fill="#e2dacd" />
+        <path d="M30 0H0V30" fill="none" stroke="rgba(80,65,45,.10)" strokeWidth="0.8" />
+      </pattern>
+      <pattern id="fp-tile" width="14" height="14" patternUnits="userSpaceOnUse">
+        <rect width="14" height="14" fill="#d9dcd8" />
+        <path d="M14 0H0V14" fill="none" stroke="rgba(60,70,75,.12)" strokeWidth="0.7" />
+      </pattern>
+      <pattern id="fp-deck" width="40" height="8" patternUnits="userSpaceOnUse">
+        <rect width="40" height="8" fill="#9f8263" />
+        <line x1="0" x2="40" y1="8" y2="8" stroke="rgba(40,25,10,.28)" strokeWidth="1" />
+      </pattern>
+      <pattern id="fp-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="8" height="8" fill="#bfb5a5" />
+        <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(60,50,40,.25)" strokeWidth="1.4" />
+      </pattern>
+      {/* Raised look: a darker side face below each shape, then a soft shadow cast down-right. */}
+      <filter id="fp-raise-wall" x="-5%" y="-5%" width="110%" height="115%">
+        <feOffset in="SourceAlpha" dx="0" dy="3.2" result="o" />
+        <feFlood floodColor="#b3a792" />
+        <feComposite in2="o" operator="in" result="side" />
+        <feGaussianBlur in="SourceAlpha" stdDeviation="3.2" result="b" />
+        <feOffset in="b" dx="3" dy="6" result="bo" />
+        <feFlood floodColor="#24190e" floodOpacity="0.42" />
+        <feComposite in2="bo" operator="in" result="shadow" />
+        <feMerge>
+          <feMergeNode in="shadow" />
+          <feMergeNode in="side" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+      <filter id="fp-raise-item" x="-10%" y="-10%" width="120%" height="130%">
+        <feOffset in="SourceAlpha" dx="0" dy="1.6" result="o" />
+        <feFlood floodColor="#000" floodOpacity="0.16" />
+        <feComposite in2="o" operator="in" result="side" />
+        <feGaussianBlur in="SourceAlpha" stdDeviation="1.8" result="b" />
+        <feOffset in="b" dx="1.6" dy="3.2" result="bo" />
+        <feFlood floodColor="#24190e" floodOpacity="0.32" />
+        <feComposite in2="bo" operator="in" result="shadow" />
+        <feMerge>
+          <feMergeNode in="shadow" />
+          <feMergeNode in="side" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+      <filter id="fp-slab-shadow" x="-20%" y="-20%" width="140%" height="150%">
+        <feGaussianBlur stdDeviation="18" />
+      </filter>
+      <radialGradient id="fp-light" cx="22%" cy="12%" r="95%">
+        <stop offset="0" stopColor="#fff" stopOpacity="0.32" />
+        <stop offset="0.55" stopColor="#fff" stopOpacity="0" />
+        <stop offset="1" stopColor="#000" stopOpacity="0.28" />
+      </radialGradient>
+    </defs>
+  );
 }
 
-const INK = '#262a33';
-const WALL = '#3b404c';
-const LABEL = '#5f6574';
-const DIM = '#9aa0ad';
-const PAPER = '#f7f5f0';
-const BRASS = '#b8863c';
+const floorFill = (room: PlanRoom) =>
+  room.kind === 'outdoor' ? 'url(#fp-deck)' : room.kind === 'wet' ? 'url(#fp-tile)' : room.kind === 'foyer' ? 'url(#fp-stone)' : 'url(#fp-wood)';
 
-/** Status tints on paper: quiet at rest, stronger when the home is picked. */
-const TINT: Record<UnitStatus, { fill: string; strong: string; badge: string }> = {
-  available: { fill: 'rgba(47,158,120,.13)', strong: 'rgba(47,158,120,.26)', badge: '#2f9e78' },
-  hold: { fill: 'rgba(222,145,52,.15)', strong: 'rgba(222,145,52,.3)', badge: '#d98b2b' },
-  sold: { fill: 'rgba(110,116,132,.10)', strong: 'rgba(110,116,132,.2)', badge: '#8a909e' },
-};
-
-/** Plan units to feet for this home, from its carpet area. */
-function feetPerUnit(u: PlanUnit, carpetArea: number) {
-  const a = u.rooms.reduce((s, r) => s + r.w * r.h, 0);
-  return Math.sqrt(carpetArea / a);
-}
-const ft = (v: number) => {
-  const inches = Math.round(v * 12);
-  return `${Math.floor(inches / 12)}'${inches % 12}"`;
-};
-
-/** Windows on the stretches of outside wall a room has. */
-function windows(room: PlanRoom, u: PlanUnit) {
-  const r = u.rect;
+/** Glass along the outside stretches of a room's walls. */
+function windows(room: PlanRoom, u: PlanUnit): Rect[] {
   const out: Rect[] = [];
-  const along = (len: number) => Math.min(len * 0.5, 96);
-  const T = 9;
-  const on = (side: Side) => u.facades.includes(side);
-  if (on('top') && Math.abs(room.y - r.y) < 0.5) {
-    const l = along(room.w);
-    out.push({ x: room.x + (room.w - l) / 2, y: room.y - T / 2, w: l, h: T });
-  }
-  if (on('bottom') && Math.abs(room.y + room.h - (r.y + r.h)) < 0.5) {
-    const l = along(room.w);
-    out.push({ x: room.x + (room.w - l) / 2, y: room.y + room.h - T / 2, w: l, h: T });
-  }
-  if (on('left') && Math.abs(room.x - r.x) < 0.5) {
-    const l = along(room.h);
-    out.push({ x: room.x - T / 2, y: room.y + (room.h - l) / 2, w: T, h: l });
-  }
-  if (on('right') && Math.abs(room.x + room.w - (r.x + r.w)) < 0.5) {
-    const l = along(room.h);
-    out.push({ x: room.x + room.w - T / 2, y: room.y + (room.h - l) / 2, w: T, h: l });
+  const along = (len: number) => Math.min(len * 0.55, 100);
+  const T = T_OUTER + 1;
+  for (const side of roomFacades(room, u)) {
+    if (side === 'top' || side === 'bottom') {
+      const l = along(room.w);
+      const y = side === 'top' ? room.y : room.y + room.h;
+      out.push({ x: room.x + (room.w - l) / 2, y: y - T / 2, w: l, h: T });
+    } else {
+      const l = along(room.h);
+      const x = side === 'left' ? room.x : room.x + room.w;
+      out.push({ x: x - T / 2, y: room.y + (room.h - l) / 2, w: T, h: l });
+    }
   }
   return out;
 }
 
-function Room({ room, scale, compact }: { room: PlanRoom; scale: number; compact: boolean }) {
-  const outdoor = room.kind === 'outdoor';
-  const cx = room.x + room.w / 2;
-  const cy = room.y + room.h / 2;
-  const name = room.name.toUpperCase();
-  // Only label rooms the words fit in.
-  const fits = room.w > name.length * 7.2 + 10 && room.h > 34;
-  const vertical = !fits && room.h > name.length * 7.2 + 10 && room.w > 26;
-  const showDims = !compact && !outdoor && fits && room.h > 52 && room.kind !== 'foyer';
+function Glass({ r }: { r: Rect }) {
+  const h = r.w > r.h;
   return (
     <g>
-      <rect
-        x={room.x}
-        y={room.y}
-        width={room.w}
-        height={room.h}
-        fill={outdoor ? 'rgba(160,170,150,.12)' : room.kind === 'wet' ? 'rgba(120,140,160,.10)' : 'none'}
-        stroke={WALL}
-        strokeWidth={outdoor ? 1 : 1.6}
-        strokeDasharray={outdoor ? '5 4' : undefined}
-      />
-      {!compact && room.kind !== 'foyer' && (fits || vertical) && (
-        <text
-          x={cx}
-          y={showDims ? cy - 3 : cy + 3.5}
-          transform={vertical ? `rotate(-90 ${cx} ${cy})` : undefined}
-          textAnchor="middle"
-          fontSize={10.5}
-          letterSpacing={1.1}
-          fontWeight={600}
-          fill={outdoor ? DIM : LABEL}
-        >
-          {name}
-        </text>
-      )}
-      {showDims && (
-        <text x={cx} y={cy + 13} textAnchor="middle" fontSize={10} fill={DIM} style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {ft(room.w * scale)} × {ft(room.h * scale)}
-        </text>
+      <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={GLASS} />
+      {h ? (
+        <line x1={r.x} x2={r.x + r.w} y1={r.y + r.h / 2} y2={r.y + r.h / 2} stroke="#e8f1f5" strokeWidth={1.2} />
+      ) : (
+        <line y1={r.y} y2={r.y + r.h} x1={r.x + r.w / 2} x2={r.x + r.w / 2} stroke="#e8f1f5" strokeWidth={1.2} />
       )}
     </g>
   );
 }
 
-/** A home: tint, rooms, walls, windows, front door, code badge. */
-const Home = memo(function Home({
-  u,
-  home,
-  active,
-  compact,
-}: {
-  u: PlanUnit;
-  home: PlanHome | undefined;
-  active: boolean;
-  compact: boolean;
-}) {
-  const status = home?.status ?? 'sold';
-  const tint = TINT[status];
-  const scale = home ? feetPerUnit(u, home.carpetArea) : 0.12;
-  const r = u.rect;
-  const d = u.door;
-  const doorW = 30;
+function Door({ d }: { d: PlanUnit['door'] }) {
+  const w = 30;
+  const right = d.side === 'right';
   return (
-    <g data-unit={u.code}>
-      {/* Status tint, under the walls. */}
-      <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={active ? tint.strong : tint.fill} style={{ transition: 'fill .25s ease' }} />
-      {status === 'sold' && <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="url(#plan-hatch)" />}
-      {u.outdoor.map((room, i) => (
-        <Room key={`o${i}`} room={room} scale={scale} compact={compact} />
-      ))}
-      {u.rooms.map((room, i) => (
-        <Room key={i} room={room} scale={scale} compact={compact} />
-      ))}
-      <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="none" stroke={INK} strokeWidth={4} />
-      {u.rooms.flatMap((room, i) =>
-        windows(room, u).map((w, j) => (
-          <g key={`${i}-${j}`}>
-            <rect x={w.x} y={w.y} width={w.w} height={w.h} fill={PAPER} stroke={WALL} strokeWidth={1} />
-            {w.w > w.h ? (
-              <line x1={w.x} x2={w.x + w.w} y1={w.y + w.h / 2} y2={w.y + w.h / 2} stroke={WALL} strokeWidth={0.8} />
-            ) : (
-              <line y1={w.y} y2={w.y + w.h} x1={w.x + w.w / 2} x2={w.x + w.w / 2} stroke={WALL} strokeWidth={0.8} />
-            )}
-          </g>
-        )),
-      )}
-      {/* Front door: a gap in the wall with its swing. */}
-      <rect x={d.x - 3} y={d.y - doorW / 2} width={6} height={doorW} fill={PAPER} />
+    <g>
+      <rect x={d.x - T_UNIT / 2 - 1} y={d.y - w / 2} width={T_UNIT + 2} height={w} fill="url(#fp-stone)" />
+      <line x1={d.x} y1={d.y - w / 2} x2={right ? d.x - w : d.x + w} y2={d.y - w / 2} stroke={MAT.wood} strokeWidth={2.2} />
       <path
-        d={
-          d.side === 'right'
-            ? `M ${d.x} ${d.y - doorW / 2} L ${d.x - doorW} ${d.y - doorW / 2} A ${doorW} ${doorW} 0 0 0 ${d.x} ${d.y + doorW / 2}`
-            : `M ${d.x} ${d.y - doorW / 2} L ${d.x + doorW} ${d.y - doorW / 2} A ${doorW} ${doorW} 0 0 1 ${d.x} ${d.y + doorW / 2}`
-        }
+        d={right ? `M ${d.x - w} ${d.y - w / 2} A ${w} ${w} 0 0 0 ${d.x} ${d.y + w / 2}` : `M ${d.x + w} ${d.y - w / 2} A ${w} ${w} 0 0 1 ${d.x} ${d.y + w / 2}`}
         fill="none"
-        stroke={WALL}
-        strokeWidth={1}
+        stroke="rgba(90,70,50,.35)"
+        strokeWidth={0.8}
+        strokeDasharray="3 3"
       />
-      {/* Highlight ring. */}
-      <rect
-        x={r.x - 3}
-        y={r.y - 3}
-        width={r.w + 6}
-        height={r.h + 6}
-        rx={4}
-        fill="none"
-        stroke={BRASS}
-        strokeWidth={3.5}
-        style={{ opacity: active ? 1 : 0, transition: 'opacity .25s ease' }}
-      />
-      {/* Code badge in the foyer. */}
-      <g transform={`translate(${u.badge.x} ${u.badge.y})`}>
-        <circle r={compact ? 30 : active ? 23 : 20} fill={tint.badge} stroke={PAPER} strokeWidth={3} style={{ transition: 'r .25s ease' }} />
-        <text
-          y={compact ? 9 : 5.5}
-          textAnchor="middle"
-          fontSize={compact ? (u.code.length > 1 ? 22 : 26) : u.code.length > 1 ? 14 : 16}
-          fontWeight={700}
-          fill="#fff"
-        >
-          {u.code}
-        </text>
-      </g>
     </g>
   );
-});
+}
 
-function Core({ drawing, compact }: { drawing: FloorDrawing; compact: boolean }) {
+function Core({ drawing }: { drawing: FloorDrawing }) {
   const { lifts: L, lobby, services: S } = drawing;
   const lift = (x: number, y: number) => (
     <g key={x}>
-      <rect x={x} y={y} width={44} height={44} fill="#ebe8e1" stroke={WALL} strokeWidth={1.4} />
-      <path d={`M ${x} ${y} L ${x + 44} ${y + 44} M ${x + 44} ${y} L ${x} ${y + 44}`} stroke={DIM} strokeWidth={0.8} />
+      <rect x={x} y={y} width={44} height={44} fill="#cfc6b7" />
+      <rect x={x + 4} y={y + 4} width={36} height={36} fill="#bdb3a3" />
+      <rect x={x + 8} y={y + 44 - 3} width={28} height={3} fill={MAT.metal} />
     </g>
   );
-  const stair = (r: Rect) => (
-    <g>
-      <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="none" stroke={WALL} strokeWidth={1.2} />
-      {Array.from({ length: Math.floor(r.h / 11) }, (_, i) => (
-        <line key={i} x1={r.x} x2={r.x + r.w / 2 - 3} y1={r.y + (i + 1) * 11} y2={r.y + (i + 1) * 11} stroke={DIM} strokeWidth={0.8} />
-      ))}
-      {Array.from({ length: Math.floor(r.h / 11) }, (_, i) => (
-        <line key={`b${i}`} x1={r.x + r.w / 2 + 3} x2={r.x + r.w} y1={r.y + (i + 1) * 11} y2={r.y + (i + 1) * 11} stroke={DIM} strokeWidth={0.8} />
-      ))}
-      <line x1={r.x + r.w / 2} x2={r.x + r.w / 2} y1={r.y} y2={r.y + r.h} stroke={WALL} strokeWidth={1.2} />
-    </g>
-  );
-  const small = (x: number, y: number, t: string) =>
-    !compact && (
-      <text x={x} y={y} textAnchor="middle" fontSize={9.5} letterSpacing={1} fontWeight={600} fill={DIM}>
-        {t}
-      </text>
+  const stair = (r: Rect, key: string) => {
+    const n = Math.floor(r.h / 10);
+    return (
+      <g key={key}>
+        <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="#d8cfc1" />
+        {Array.from({ length: n }, (_, i) => (
+          <g key={i}>
+            <rect x={r.x} y={r.y + i * 10} width={r.w / 2 - 2} height={10} fill={`rgba(255,255,255,${0.05 + (i / n) * 0.3})`} />
+            <rect x={r.x + r.w / 2 + 2} y={r.y + i * 10} width={r.w / 2 - 2} height={10} fill={`rgba(255,255,255,${0.35 - (i / n) * 0.3})`} />
+            <line x1={r.x} x2={r.x + r.w} y1={r.y + i * 10} y2={r.y + i * 10} stroke="rgba(70,55,40,.18)" strokeWidth={0.7} />
+          </g>
+        ))}
+        <rect x={r.x + r.w / 2 - 2} y={r.y} width={4} height={r.h} fill={WALL} />
+      </g>
     );
+  };
   return (
     <g>
-      <rect x={L.x} y={L.y} width={L.w} height={L.h + lobby.h + S.h} fill="#efece6" />
+      <rect x={L.x} y={L.y} width={L.w} height={L.h} fill="#cbc2b3" />
       {lift(L.x + 12, L.y + 14)}
       {lift(L.x + L.w - 56, L.y + 14)}
-      {small(L.x + L.w / 2, L.y + 74, 'LIFTS')}
-      {stair({ x: L.x + 12, y: L.y + 86, w: L.w - 24, h: L.h - 98 })}
-      <rect x={lobby.x} y={lobby.y} width={lobby.w} height={lobby.h} fill="#f3f0ea" stroke={WALL} strokeWidth={1.2} />
-      {small(lobby.x + lobby.w / 2, lobby.y + lobby.h / 2 + 3, 'LIFT LOBBY')}
-      {stair({ x: S.x + 12, y: S.y + 12, w: S.w - 24, h: 100 })}
-      <rect x={S.x + 12} y={S.y + 124} width={S.w - 24} height={S.h - 136} fill="url(#plan-hatch)" stroke={WALL} strokeWidth={1} />
-      {small(S.x + S.w / 2, S.y + 124 + (S.h - 136) / 2 + 3, 'SHAFTS')}
-      <rect x={L.x} y={L.y} width={L.w} height={L.h + lobby.h + S.h} fill="none" stroke={INK} strokeWidth={4} />
+      {stair({ x: L.x + 12, y: L.y + 76, w: L.w - 24, h: L.h - 88 }, 's1')}
+      <rect x={lobby.x} y={lobby.y} width={lobby.w} height={lobby.h} fill="url(#fp-stone)" />
+      <rect x={S.x} y={S.y} width={S.w} height={S.h} fill="#cbc2b3" />
+      {stair({ x: S.x + 12, y: S.y + 12, w: S.w - 24, h: 100 }, 's2')}
+      <rect x={S.x + 12} y={S.y + 124} width={S.w - 24} height={S.h - 136} fill="url(#fp-hatch)" />
     </g>
   );
 }
 
-/** The floor plate drawn as an architect's plan, with homes tinted by status. */
-export function FloorPlan({
-  drawing,
-  homes,
-  active,
-  compact,
-  title,
-  onHover,
-  onPick,
-}: {
-  drawing: FloorDrawing;
-  /** Homes on this floor by slot code. */
-  homes: Record<string, PlanHome>;
-  /** Slot code of the home picked in the list or on the plan. */
-  active: string | null;
-  compact: boolean;
-  title: string;
-  onHover: (code: string | null) => void;
-  onPick: (code: string) => void;
-}) {
-  const { width: W, height: H, plate: P, edges } = drawing;
+function CoreItems({ drawing }: { drawing: FloorDrawing }) {
+  const { lobby: B } = drawing;
+  return (
+    <g>
+      <rect x={B.x + B.w / 2 - 9} y={B.y + B.h / 2 - 26} width={18} height={52} rx={3} fill={MAT.fabricDark} />
+      <circle cx={B.x + 14} cy={B.y + 14} r={5} fill={MAT.pot} />
+      <circle cx={B.x + 12} cy={B.y + 12} r={4.5} fill={MAT.leaf} />
+      <circle cx={B.x + B.w - 14} cy={B.y + B.h - 14} r={5} fill={MAT.pot} />
+      <circle cx={B.x + B.w - 12} cy={B.y + B.h - 16} r={4.5} fill={MAT.leafLight} />
+    </g>
+  );
+}
+
+/** The still drawing: floors, walls, glass, furniture, light. */
+export const PlanArt = memo(function PlanArt({ drawing, compact }: { drawing: FloorDrawing; compact: boolean }) {
+  const { width: W, height: H, plate: P, edges, units } = drawing;
+  const rooms = units.flatMap((u) => [...u.outdoor, ...u.rooms].map((room) => ({ room, u, f: furnish(room, u) })));
+  const coreRect: Rect = { x: drawing.lifts.x, y: drawing.lifts.y, w: drawing.lifts.w, h: drawing.lifts.h + drawing.lobby.h + drawing.services.h };
   const edge = (side: Side) => {
     const t = edges[side].toUpperCase();
-    const common = { fontSize: compact ? 22 : 11, letterSpacing: compact ? 3 : 3.2, fontWeight: 600, fill: DIM, textAnchor: 'middle' as const };
-    if (side === 'top') return <text {...common} x={W / 2} y={P.y - (compact ? 52 : 50)}>{t}</text>;
-    if (side === 'bottom') return <text {...common} x={W / 2} y={P.y + P.h + (compact ? 70 : 58)}>{t}</text>;
-    const x = side === 'left' ? P.x - (compact ? 62 : 56) : P.x + P.w + (compact ? 62 : 56);
+    const c = { fontSize: compact ? 20 : 11, letterSpacing: 3.4, fontWeight: 600, fill: 'rgba(226,232,244,.42)', textAnchor: 'middle' as const };
+    if (side === 'top') return <text {...c} x={W / 2} y={P.y - 52}>{t}</text>;
+    if (side === 'bottom') return <text {...c} x={W / 2} y={P.y + P.h + 66}>{t}</text>;
+    const x = side === 'left' ? P.x - 60 : P.x + P.w + 60;
     return (
-      <text {...common} x={x} y={H / 2} transform={`rotate(${side === 'left' ? -90 : 90} ${x} ${H / 2})`}>
+      <text {...c} x={x} y={H / 2} transform={`rotate(${side === 'left' ? -90 : 90} ${x} ${H / 2})`}>
         {t}
       </text>
     );
   };
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="block size-full select-none" role="img" aria-label={title}>
-      <defs>
-        <pattern id="plan-hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="9" stroke="rgba(80,86,100,.22)" strokeWidth="1.4" />
-        </pattern>
-      </defs>
+    <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 block size-full" aria-hidden>
+      <Defs />
       {(['top', 'right', 'bottom', 'left'] as Side[]).map((s) => (
         <g key={s}>{edge(s)}</g>
       ))}
-      {/* North arrow. */}
       {!compact && (
-        <g transform={`translate(${W - 46} 46)`}>
-          <circle r={19} fill="none" stroke={DIM} strokeWidth={1} />
-          <path d="M 0 -15 L 6 6 L 0 2 L -6 6 Z" fill={INK} />
-          <text y={-24} textAnchor="middle" fontSize={10} fontWeight={700} fill={LABEL}>
+        <g transform={`translate(${W - 46} 46)`} opacity={0.6}>
+          <circle r={18} fill="none" stroke="#e2e8f4" strokeWidth={1} />
+          <path d="M 0 -14 L 5.5 5 L 0 1.5 L -5.5 5 Z" fill="#e2e8f4" />
+          <text y={-23} textAnchor="middle" fontSize={10} fontWeight={700} fill="#e2e8f4">
             N
           </text>
         </g>
       )}
-      {/* The slab's outer edge, under the homes so their windows show through it. */}
-      <rect x={P.x} y={P.y} width={P.w} height={P.h} fill="none" stroke={INK} strokeWidth={8} pointerEvents="none" />
-      <Core drawing={drawing} compact={compact} />
-      {drawing.units.map((u) => (
-        <g
-          key={u.code}
-          className="cursor-pointer"
-          onPointerEnter={(e) => e.pointerType === 'mouse' && onHover(u.code)}
-          onPointerLeave={(e) => e.pointerType === 'mouse' && onHover(null)}
-          onClick={() => onPick(u.code)}
-        >
-          <Home u={u} home={homes[u.code]} active={active === u.code} compact={compact} />
-        </g>
+
+      {/* The slab sits on the ground with a soft shadow. */}
+      <rect x={P.x + 10} y={P.y + 24} width={P.w} height={P.h} fill="#000" opacity={0.55} filter="url(#fp-slab-shadow)" />
+      <rect x={P.x - 6} y={P.y - 6} width={P.w + 12} height={P.h + 12} fill={SLAB} />
+
+      {/* Floors. */}
+      {units.map((u) => (
+        <rect key={u.code} x={u.rect.x} y={u.rect.y} width={u.rect.w} height={u.rect.h} fill="url(#fp-wood)" />
       ))}
-      {!compact && (
-        <text x={P.x + P.w} y={H - 16} textAnchor="end" fontSize={9.5} letterSpacing={2} fontWeight={600} fill={DIM}>
-          {title.toUpperCase()}
-        </text>
-      )}
+      {rooms.map(({ room }, i) => (
+        <rect key={i} x={room.x} y={room.y} width={room.w} height={room.h} fill={floorFill(room)} />
+      ))}
+      <Core drawing={drawing} />
+      {/* Rugs. */}
+      {rooms.map(({ f }, i) => f.flat && <g key={i} transform={f.transform}>{f.flat}</g>)}
+
+      {/* Walls, raised, with glass. */}
+      <g filter="url(#fp-raise-wall)">
+        {rooms
+          .filter(({ room }) => room.kind !== 'outdoor')
+          .map(({ room }, i) => (
+            <rect key={i} x={room.x} y={room.y} width={room.w} height={room.h} fill="none" stroke={WALL} strokeWidth={T_ROOM} />
+          ))}
+        {/* Balcony railings. */}
+        {rooms
+          .filter(({ room }) => room.kind === 'outdoor')
+          .map(({ room }, i) => (
+            <rect key={`o${i}`} x={room.x} y={room.y} width={room.w} height={room.h} fill="none" stroke="#e9e3d8" strokeWidth={2.4} />
+          ))}
+        {units.map((u) => (
+          <rect key={u.code} x={u.rect.x} y={u.rect.y} width={u.rect.w} height={u.rect.h} fill="none" stroke={WALL} strokeWidth={T_UNIT} />
+        ))}
+        <rect x={coreRect.x} y={coreRect.y} width={coreRect.w} height={coreRect.h} fill="none" stroke={WALL} strokeWidth={T_UNIT} />
+        <rect x={drawing.lobby.x} y={drawing.lobby.y} width={drawing.lobby.w} height={drawing.lobby.h} fill="none" stroke={WALL} strokeWidth={T_ROOM} />
+        <rect x={P.x} y={P.y} width={P.w} height={P.h} fill="none" stroke={WALL} strokeWidth={T_OUTER} />
+        {rooms
+          .filter(({ room }) => room.kind !== 'outdoor')
+          .flatMap(({ room, u }, i) => windows(room, u).map((w, j) => <Glass key={`${i}-${j}`} r={w} />))}
+      </g>
+      {units.map((u) => (
+        <Door key={u.code} d={u.door} />
+      ))}
+
+      {/* Furniture. */}
+      <g filter="url(#fp-raise-item)">
+        {rooms.map(({ f }, i) => (
+          <g key={i} transform={f.transform}>
+            {f.items}
+          </g>
+        ))}
+        <CoreItems drawing={drawing} />
+      </g>
+
+      {/* Daylight from the north-west. */}
+      <rect x={P.x - 6} y={P.y - 6} width={P.w + 12} height={P.h + 12} fill="url(#fp-light)" style={{ mixBlendMode: 'soft-light' }} pointerEvents="none" />
+
+      {/* Room names on open floor. */}
+      {!compact &&
+        rooms.map(({ room, f }, i) => {
+          if (!f.label || /Bath/.test(room.name)) return null;
+          const t = room.name.toUpperCase();
+          const tw = t.length * 6.6 + 4;
+          if (Math.min(room.w, room.h) < 40 || room.w < tw + 10) return null;
+          // Keep the name inside its own room.
+          const [lx, ly] = f.at(f.label);
+          const x = Math.min(Math.max(lx, room.x + tw / 2 + 6), room.x + room.w - tw / 2 - 6);
+          const y = Math.min(Math.max(ly, room.y + 16), room.y + room.h - 9);
+          return (
+            <text
+              key={i}
+              x={x}
+              y={y}
+              textAnchor="middle"
+              fontSize={9}
+              letterSpacing={1.3}
+              fontWeight={700}
+              fill={LABEL}
+              stroke="rgba(250,245,236,.75)"
+              strokeWidth={2.6}
+              paintOrder="stroke"
+            >
+              {t}
+            </text>
+          );
+        })}
+    </svg>
+  );
+});
+
+const TONE: Record<UnitStatus, string> = { available: '#5fd3a6', hold: '#f2b86b', sold: '#8a93a8' };
+const BRASS = '#e3b873';
+
+/** Hover layer: hit areas, the picked home's glow, and dimming of sold or filtered-out homes. */
+export function PlanOverlay({
+  drawing,
+  status,
+  dimmed,
+  active,
+  onHover,
+  onPick,
+}: {
+  drawing: FloorDrawing;
+  /** Status by slot code. */
+  status: Record<string, UnitStatus>;
+  /** Slot codes hidden by the filters. */
+  dimmed: Set<string>;
+  active: string | null;
+  onHover: (code: string | null) => void;
+  onPick: (code: string) => void;
+}) {
+  const { width: W, height: H } = drawing;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 block size-full">
+      <defs>
+        <filter id="fp-glow" x="-10%" y="-10%" width="120%" height="120%">
+          <feGaussianBlur stdDeviation="6" />
+        </filter>
+      </defs>
+      {drawing.units.map((u) => {
+        const r = u.rect;
+        const st = status[u.code] ?? 'sold';
+        const off = dimmed.has(u.code);
+        const on = active === u.code;
+        const extent = [r, ...u.outdoor];
+        return (
+          <g
+            key={u.code}
+            className="cursor-pointer"
+            onPointerEnter={(e) => e.pointerType === 'mouse' && onHover(u.code)}
+            onPointerLeave={(e) => e.pointerType === 'mouse' && onHover(null)}
+            onClick={() => onPick(u.code)}
+          >
+            {extent.map((x, i) => (
+              <rect
+                key={i}
+                x={x.x}
+                y={x.y}
+                width={x.w}
+                height={x.h}
+                fill="#0b1120"
+                style={{ opacity: off ? 0.6 : st === 'sold' ? 0.3 : 0, transition: 'opacity .3s ease' }}
+              />
+            ))}
+            <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={on ? 'rgba(240,207,150,.10)' : 'transparent'} style={{ transition: 'fill .25s ease' }} />
+            <g style={{ opacity: on ? 1 : 0, transition: 'opacity .25s ease' }} pointerEvents="none">
+              <rect x={r.x - 2} y={r.y - 2} width={r.w + 4} height={r.h + 4} rx={6} fill="none" stroke={on ? TONE[st] : BRASS} strokeWidth={10} opacity={0.55} filter="url(#fp-glow)" />
+              <rect x={r.x - 2} y={r.y - 2} width={r.w + 4} height={r.h + 4} rx={6} fill="none" stroke={BRASS} strokeWidth={3} />
+            </g>
+          </g>
+        );
+      })}
     </svg>
   );
 }
