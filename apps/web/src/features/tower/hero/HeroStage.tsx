@@ -440,11 +440,6 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
 
         {/* Floor highlight (under the trees) and focus dimming for the fly-in. */}
         <svg viewBox={`0 0 ${el.width} ${el.height}`} style={{ ...frameStyle, pointerEvents: 'none', overflow: 'visible' }}>
-          <defs>
-            <filter id="floor-glow" x="-20%" y="-50%" width="140%" height="200%">
-              <feGaussianBlur stdDeviation="14" />
-            </filter>
-          </defs>
           <g ref={dimRef} style={{ opacity: 0 }}>
             <path
               fillRule="evenodd"
@@ -455,8 +450,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           {bands.map((b, i) => (
             <g key={i} style={{ mixBlendMode: 'screen' }}>
               <polygon points={polygonPoints(b)} fill={night ? 'rgba(255,214,160,.32)' : 'rgba(255,236,200,.34)'} />
-              <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={18} filter="url(#floor-glow)" opacity={0.9} />
-              <polygon points={polygonPoints(b)} fill="none" stroke="#f6dcae" strokeWidth={5} />
+              {/* Glow from stacked strokes: an SVG blur filter here stalls the page on fast hover. */}
+              <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={44} strokeLinejoin="round" opacity={0.1} />
+              <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={26} strokeLinejoin="round" opacity={0.16} />
+              <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={13} strokeLinejoin="round" opacity={0.3} />
+              <polygon points={polygonPoints(b)} fill="none" stroke="#f6dcae" strokeWidth={5} strokeLinejoin="round" />
             </g>
           ))}
         </svg>
