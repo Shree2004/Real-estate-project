@@ -1,0 +1,13 @@
+{
+  "name": "real-estate-platform",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @re/web",
+    "build": "npm run build -w @re/web",
+    "typecheck": "npm run typecheck -w @re/web"
+  }
+}

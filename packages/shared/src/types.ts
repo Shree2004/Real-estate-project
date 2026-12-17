@@ -1,0 +1,106 @@
+export type UnitStatus = 'available' | 'sold' | 'hold';
+/** day ≈ 1 pm, evening ≈ 4–5 pm, night ≈ 8–9 pm. */
+export type TimeOfDay = 'day' | 'evening' | 'night';
+
+export interface Branding {
+  /** Short wordmark shown in the nav bar. */
+  wordmark: string;
+  /** Accent colour (CTAs, highlights). */
+  accent: string;
+}
+
+/** A point in photo pixels. */
+export type Point = [number, number];
+
+/**
+ * One flat face of the building as it appears in the hero photo.
+ * The quad's top and bottom edges lie on two floor lines; its left and right
+ * edges are the face's vertical edges. Floor n spans level n − 1 (bottom) to n (top).
+ */
+export interface FacadeFace {
+  /** Part of the building (0 = main tower, 1 = second tower…). */
+  wing: number;
+  /** Corners in photo pixels: top-left, top-right, bottom-right, bottom-left. */
+  quad: [Point, Point, Point, Point];
+  /** Floor level of the quad's top and bottom edges. */
+  levels: [number, number];
+  /** Window bays across the face, for lighting windows at night (0 = blank wall). */
+  bays: number;
+  /** Which way the face turns, for sun shading. */
+  facing: 'left' | 'right';
+}
+
+/** The tower as a calibrated photograph: floors are mapped onto it in 2D. */
+export interface TowerElevation {
+  /** Original photo size in pixels; faces and outline use these pixels. */
+  width: number;
+  height: number;
+  /** Folder with the baked layers (sky, building, foreground, night windows). */
+  assets: string;
+  /** Building silhouette in photo pixels. */
+  outline: Point[];
+  faces: FacadeFace[];
+  credit: { author: string; source: string; url: string };
+}
+
+export interface Floor {
+  number: number;
+  floorPlateId: string;
+}
+
+export interface Tower {
+  id: string;
+  name: string;
+  elevation: TowerElevation;
+  floors: Floor[];
+}
+
+export interface FloorSlot {
+  code: string;
+  /** Wing of the building the home sits in (see FacadeFace.wing). */
+  wing: number;
+  unitTypeId: string;
+  side: string;
+  facing: string;
+}
+
+export interface FloorPlate {
+  id: string;
+  name: string;
+  slots: FloorSlot[];
+}
+
+export interface UnitType {
+  id: string;
+  name: string;
+  beds: number;
+  baths: number;
+  /** Carpet area in sq ft. */
+  carpetArea: number;
+}
+
+export interface Unit {
+  id: string;
+  towerId: string;
+  floorNumber: number;
+  slotCode: string;
+  unitTypeId: string;
+  status: UnitStatus;
+  /** Price in INR. */
+  price: number;
+}
+
+export interface Project {
+  id: string;
+  slug: string;
+  name: string;
+  tagline: string;
+  city: string;
+  reraNo: string;
+  contact: { phone: string; whatsapp: string };
+  branding: Branding;
+  towers: Tower[];
+  floorPlates: FloorPlate[];
+  unitTypes: UnitType[];
+  units: Unit[];
+}

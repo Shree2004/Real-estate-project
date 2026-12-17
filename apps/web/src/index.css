@@ -1,0 +1,82 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/fraunces';
+@import '@fontsource-variable/manrope';
+
+/* Design tokens — original identity for the platform demo. */
+@theme {
+  --font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
+  --font-sans: 'Manrope Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --color-ink-950: #070b15;
+  --color-ink-900: #0a0f1c;
+  --color-ink-800: #111a2e;
+  --color-ink-700: #1b2642;
+  --color-mist-100: #eef1f6;
+  --color-mist-300: #c3cad8;
+  --color-mist-500: #8a93a8;
+
+  --color-brass-300: #f0cf96;
+  --color-brass-400: #e3b873;
+  --color-brass-500: #d9a85b;
+  --color-brass-600: #b8863c;
+
+  --color-status-available: #6fd6b0;
+  --color-status-hold: #f2b86b;
+  --color-status-sold: #5d6478;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background: var(--color-ink-900);
+    color: var(--color-mist-100);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-brass-500) 40%, transparent);
+  }
+}
+
+@layer components {
+  /* Frosted glass panel used for all overlays. */
+  .glass {
+    background: linear-gradient(
+      155deg,
+      color-mix(in oklab, var(--color-ink-800) 62%, transparent),
+      color-mix(in oklab, var(--color-ink-950) 48%, transparent)
+    );
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgb(255 255 255 / 0.09);
+    box-shadow:
+      0 20px 50px -20px rgb(0 0 0 / 0.55),
+      inset 0 1px 0 rgb(255 255 255 / 0.06);
+  }
+  .eyebrow {
+    font-size: 0.68rem;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    font-weight: 600;
+    color: var(--color-mist-300);
+  }
+}
+
+/* Hero: loader bar, floor card entrance, film grain. */
+@keyframes loading {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@keyframes cardIn {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}
+.grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
