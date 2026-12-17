@@ -84,7 +84,7 @@ export function FloorPage() {
   const valid = Number.isInteger(n) && n >= 1 && n <= tower.floors.length;
   const plateId = valid ? tower.floors[n - 1].floorPlateId : '';
   const plate = project.floorPlates.find((p) => p.id === plateId);
-  const drawing: FloorDrawing = drawingFor(plateId);
+  const drawing: FloorDrawing = drawingFor(project, plateId);
   const homes = useMemo(() => (valid ? homesOn(project, tower, n) : []), [project, tower, n, valid]);
   const summary = valid ? floorSummary(project, tower.id, n) : null;
 

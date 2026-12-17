@@ -1,3 +1,4 @@
+import { LAYOUT_2BHK, LAYOUT_3BHK, LAYOUT_4BHK, LAYOUT_PENTHOUSE, PLATE_LAYOUT } from './layouts';
 import type { Floor, FloorPlate, FloorSlot, Project, TowerElevation, Unit, UnitStatus } from '../types';
 
 /**
@@ -65,26 +66,26 @@ const elevation: TowerElevation = {
 };
 
 const unitTypes = [
-  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 1180 },
-  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 1640 },
-  { id: 'ut-4bhk', name: '4 BHK + Study', beds: 4, baths: 4, carpetArea: 2250 },
-  { id: 'ut-ph', name: 'Penthouse', beds: 4, baths: 5, carpetArea: 3450 },
+  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 1180, layout: LAYOUT_2BHK },
+  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 1640, layout: LAYOUT_3BHK },
+  { id: 'ut-4bhk', name: '4 BHK + Study', beds: 4, baths: 3, carpetArea: 2250, layout: LAYOUT_4BHK },
+  { id: 'ut-ph', name: 'Penthouse', beds: 4, baths: 5, carpetArea: 3450, layout: LAYOUT_PENTHOUSE },
 ];
 
 const typicalSlots: FloorSlot[] = [
-  { code: 'A', wing: 0, unitTypeId: 'ut-3bhk', side: 'Park side', facing: 'North-West' },
-  { code: 'B', wing: 0, unitTypeId: 'ut-2bhk', side: 'City side', facing: 'North-East' },
-  { code: 'C', wing: 1, unitTypeId: 'ut-4bhk', side: 'City side', facing: 'South-East' },
-  { code: 'D', wing: 1, unitTypeId: 'ut-3bhk', side: 'Garden side', facing: 'South-West' },
+  { code: 'A', wing: 0, unitTypeId: 'ut-3bhk', side: 'Park side', facing: 'North-West', place: { x: 0, y: 0 } },
+  { code: 'B', wing: 0, unitTypeId: 'ut-2bhk', side: 'City side', facing: 'North-East', place: { x: 57.5, y: 0, mirrorX: true } },
+  { code: 'C', wing: 1, unitTypeId: 'ut-4bhk', side: 'City side', facing: 'South-East', place: { x: 57.5, y: 30.625, mirrorX: true, mirrorY: true } },
+  { code: 'D', wing: 1, unitTypeId: 'ut-3bhk', side: 'Garden side', facing: 'South-West', place: { x: 0, y: 33.75, mirrorY: true } },
 ];
 const penthouseSlots: FloorSlot[] = [
-  { code: 'P1', wing: 0, unitTypeId: 'ut-ph', side: 'Park side', facing: 'West' },
-  { code: 'P2', wing: 1, unitTypeId: 'ut-ph', side: 'City side', facing: 'East' },
+  { code: 'P1', wing: 0, unitTypeId: 'ut-ph', side: 'Park side', facing: 'West', place: { x: 0, y: 0 } },
+  { code: 'P2', wing: 1, unitTypeId: 'ut-ph', side: 'City side', facing: 'East', place: { x: 57.5, y: 0, mirrorX: true } },
 ];
 
 const floorPlates: FloorPlate[] = [
-  { id: 'fp-typical', name: 'Typical floor', slots: typicalSlots },
-  { id: 'fp-penthouse', name: 'Penthouse floor', slots: penthouseSlots },
+  { id: 'fp-typical', name: 'Typical floor', slots: typicalSlots, layout: PLATE_LAYOUT },
+  { id: 'fp-penthouse', name: 'Penthouse floor', slots: penthouseSlots, layout: PLATE_LAYOUT },
 ];
 const units: Unit[] = [];
 

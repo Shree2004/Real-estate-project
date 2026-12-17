@@ -1,3 +1,5 @@
+import type { PlateLayout, SlotPlacement, UnitLayout } from './layout';
+
 export type UnitStatus = 'available' | 'sold' | 'hold';
 /** day ≈ 1 pm, evening ≈ 4–5 pm, night ≈ 8–9 pm. */
 export type TimeOfDay = 'day' | 'evening' | 'night';
@@ -66,12 +68,16 @@ export interface FloorSlot {
   unitTypeId: string;
   side: string;
   facing: string;
+  /** Where the home sits on the plate (feet), and whether its layout is mirrored. */
+  place?: SlotPlacement;
 }
 
 export interface FloorPlate {
   id: string;
   name: string;
   slots: FloorSlot[];
+  /** The slab and its core, traced from the floor's blueprint. */
+  layout?: PlateLayout;
 }
 
 export interface UnitType {
@@ -81,6 +87,8 @@ export interface UnitType {
   baths: number;
   /** Carpet area in sq ft. */
   carpetArea: number;
+  /** Rooms, walls, doors and windows, traced from the blueprint (feet). */
+  layout?: UnitLayout;
 }
 
 export interface Unit {

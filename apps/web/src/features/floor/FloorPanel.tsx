@@ -31,7 +31,7 @@ const STATUS_CHIP: Record<UnitStatus, string> = {
 const RING: Record<UnitStatus, string> = { available: '#6fd6b0', hold: '#f2b86b', sold: '#7d869b' };
 const EASE = [0.22, 1, 0.36, 1] as const;
 
-function Chip({ status }: { status: UnitStatus }) {
+export function Chip({ status }: { status: UnitStatus }) {
   return <span className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap ${STATUS_CHIP[status]}`}>{STATUS_LABEL[status]}</span>;
 }
 

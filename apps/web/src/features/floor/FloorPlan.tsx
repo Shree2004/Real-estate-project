@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import type { UnitStatus } from '@re/shared';
-import { furnish, MAT, roomFacades } from './furniture';
-import type { FloorDrawing, PlanRoom, PlanUnit, Rect, Side } from './plans';
+import { furnish, MAT } from './furniture';
+import { pathOf, type FloorDrawing, type PlanOpening, type PlanRoom, type PlanUnit, type Rect, type Side } from './plans';
 
 /**
  * The floor as a rendered model seen from above: timber and stone floors,
@@ -90,24 +90,17 @@ function Defs() {
 const floorFill = (room: PlanRoom) =>
   room.kind === 'outdoor' ? 'url(#fp-deck)' : room.kind === 'wet' ? 'url(#fp-tile)' : room.kind === 'foyer' ? 'url(#fp-stone)' : 'url(#fp-wood)';
 
-/** Glass along the outside stretches of a room's walls. */
-function windows(room: PlanRoom, u: PlanUnit): Rect[] {
-  const out: Rect[] = [];
-  const along = (len: number) => Math.min(len * 0.55, 100);
-  const T = T_OUTER + 1;
-  for (const side of roomFacades(room, u)) {
-    if (side === 'top' || side === 'bottom') {
-      const l = along(room.w);
-      const y = side === 'top' ? room.y : room.y + room.h;
-      out.push({ x: room.x + (room.w - l) / 2, y: y - T / 2, w: l, h: T });
-    } else {
-      const l = along(room.h);
-      const x = side === 'left' ? room.x : room.x + room.w;
-      out.push({ x: x - T / 2, y: room.y + (room.h - l) / 2, w: T, h: l });
-    }
-  }
-  return out;
+/** A stretch of wall an opening takes, as a box `t` thick. */
+function span(o: PlanOpening, t: number): Rect {
+  const [ax, ay] = o.a;
+  const [bx, by] = o.b;
+  return Math.abs(ay - by) < 0.5
+    ? { x: Math.min(ax, bx), y: ay - t / 2, w: Math.abs(bx - ax), h: t }
+    : { x: ax - t / 2, y: Math.min(ay, by), w: t, h: Math.abs(by - ay) };
 }
+
+/** Glass in the windows and balcony doors. */
+const glassOf = (u: PlanUnit) => u.openings.filter((o) => o.kind === 'window' || o.kind === 'slider').map((o) => span(o, T_OUTER + 1));
 
 function Glass({ r }: { r: Rect }) {
   const h = r.w > r.h;
@@ -123,20 +116,38 @@ function Glass({ r }: { r: Rect }) {
   );
 }
 
-function Door({ d }: { d: PlanUnit['door'] }) {
-  const w = 30;
-  const right = d.side === 'right';
+/** The front door: a gap in the wall, a timber leaf and its swing. */
+function Entry({ o, u }: { o: PlanOpening; u: PlanUnit }) {
+  const w = Math.abs(o.b[1] - o.a[1]);
+  const x = o.a[0];
+  const y = (o.a[1] + o.b[1]) / 2;
+  // Opens into the home, hinged on the upper jamb.
+  const inward = x > u.rect.x + u.rect.w / 2 ? -1 : 1;
   return (
     <g>
-      <rect x={d.x - T_UNIT / 2 - 1} y={d.y - w / 2} width={T_UNIT + 2} height={w} fill="url(#fp-stone)" />
-      <line x1={d.x} y1={d.y - w / 2} x2={right ? d.x - w : d.x + w} y2={d.y - w / 2} stroke={MAT.wood} strokeWidth={2.2} />
+      <rect x={x - T_UNIT / 2 - 1} y={y - w / 2} width={T_UNIT + 2} height={w} fill="url(#fp-stone)" />
+      <line x1={x} y1={y - w / 2} x2={x + inward * w} y2={y - w / 2} stroke={MAT.wood} strokeWidth={2.2} />
       <path
-        d={right ? `M ${d.x - w} ${d.y - w / 2} A ${w} ${w} 0 0 0 ${d.x} ${d.y + w / 2}` : `M ${d.x + w} ${d.y - w / 2} A ${w} ${w} 0 0 1 ${d.x} ${d.y + w / 2}`}
+        d={`M ${x + inward * w} ${y - w / 2} A ${w} ${w} 0 0 ${inward < 0 ? 0 : 1} ${x} ${y + w / 2}`}
         fill="none"
         stroke="rgba(90,70,50,.35)"
         strokeWidth={0.8}
         strokeDasharray="3 3"
       />
+    </g>
+  );
+}
+
+/** Doorways between rooms: the wall stops, a threshold shows. */
+function Doorways({ u }: { u: PlanUnit }) {
+  return (
+    <g>
+      {u.openings
+        .filter((o) => o.kind === 'door' || o.kind === 'open')
+        .map((o, i) => {
+          const r = span(o, T_ROOM + 2.5);
+          return <rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} fill={o.kind === 'open' ? 'url(#fp-wood)' : '#ddd3c4'} />;
+        })}
     </g>
   );
 }
@@ -235,7 +246,7 @@ export const PlanArt = memo(function PlanArt({ drawing, compact }: { drawing: Fl
         <rect key={u.code} x={u.rect.x} y={u.rect.y} width={u.rect.w} height={u.rect.h} fill="url(#fp-wood)" />
       ))}
       {rooms.map(({ room }, i) => (
-        <rect key={i} x={room.x} y={room.y} width={room.w} height={room.h} fill={floorFill(room)} />
+        <path key={i} d={pathOf(room.poly)} fill={floorFill(room)} />
       ))}
       <Core drawing={drawing} />
       {/* Rugs. */}
@@ -246,7 +257,7 @@ export const PlanArt = memo(function PlanArt({ drawing, compact }: { drawing: Fl
         {rooms
           .filter(({ room }) => room.kind !== 'outdoor')
           .map(({ room }, i) => (
-            <rect key={i} x={room.x} y={room.y} width={room.w} height={room.h} fill="none" stroke={WALL} strokeWidth={T_ROOM} />
+            <path key={i} d={pathOf(room.poly)} fill="none" stroke={WALL} strokeWidth={T_ROOM} strokeLinejoin="miter" />
           ))}
         {/* Balcony railings. */}
         {rooms
@@ -260,12 +271,17 @@ export const PlanArt = memo(function PlanArt({ drawing, compact }: { drawing: Fl
         <rect x={coreRect.x} y={coreRect.y} width={coreRect.w} height={coreRect.h} fill="none" stroke={WALL} strokeWidth={T_UNIT} />
         <rect x={drawing.lobby.x} y={drawing.lobby.y} width={drawing.lobby.w} height={drawing.lobby.h} fill="none" stroke={WALL} strokeWidth={T_ROOM} />
         <rect x={P.x} y={P.y} width={P.w} height={P.h} fill="none" stroke={WALL} strokeWidth={T_OUTER} />
-        {rooms
-          .filter(({ room }) => room.kind !== 'outdoor')
-          .flatMap(({ room, u }, i) => windows(room, u).map((w, j) => <Glass key={`${i}-${j}`} r={w} />))}
+        {units.flatMap((u) => glassOf(u).map((w, j) => <Glass key={`${u.code}-${j}`} r={w} />))}
       </g>
       {units.map((u) => (
-        <Door key={u.code} d={u.door} />
+        <g key={u.code}>
+          <Doorways u={u} />
+          {u.openings
+            .filter((o) => o.kind === 'entry')
+            .map((o, i) => (
+              <Entry key={i} o={o} u={u} />
+            ))}
+        </g>
       ))}
 
       {/* Furniture. */}
@@ -284,7 +300,7 @@ export const PlanArt = memo(function PlanArt({ drawing, compact }: { drawing: Fl
       {/* Room names on open floor. */}
       {!compact &&
         rooms.map(({ room, f }, i) => {
-          if (!f.label || /Bath/.test(room.name)) return null;
+          if (!f.label || room.type === 'bath') return null;
           const t = room.name.toUpperCase();
           const tw = t.length * 6.6 + 4;
           if (Math.min(room.w, room.h) < 40 || room.w < tw + 10) return null;

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { PlanRoom, PlanUnit, Rect, Side } from './plans';
+import type { PlanRoom, PlanUnit, Side } from './plans';
 
 /**
  * Top-down furniture for the plan, like a rendered architectural model.
@@ -41,16 +41,8 @@ export interface Furnished {
 const ANGLE: Record<Side, number> = { top: 0, right: 90, bottom: 180, left: 270 };
 const OPPOSITE: Record<Side, Side> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 
-/** Sides of the room that are the building's outside wall. */
-export function roomFacades(room: Rect, u: PlanUnit): Side[] {
-  const r = u.rect;
-  const out: Side[] = [];
-  if (u.facades.includes('top') && Math.abs(room.y - r.y) < 0.5) out.push('top');
-  if (u.facades.includes('bottom') && Math.abs(room.y + room.h - (r.y + r.h)) < 0.5) out.push('bottom');
-  if (u.facades.includes('left') && Math.abs(room.x - r.x) < 0.5) out.push('left');
-  if (u.facades.includes('right') && Math.abs(room.x + room.w - (r.x + r.w)) < 0.5) out.push('right');
-  return out;
-}
+/** Sides of the room that are the building's outside wall (they have windows). */
+export const roomFacades = (room: PlanRoom): Side[] => room.windows;
 
 const plant = (x: number, y: number, r = 7) => (
   <g key={`p${x},${y}`}>
@@ -66,7 +58,9 @@ function bedroom(W: number, H: number, master: boolean): Omit<Furnished, 'label'
   const bl = Math.min(master ? 64 : 58, H * 0.62);
   const top = -H / 2 + 4;
   const foot = top + bl;
-  const robe = H > bl + 46;
+  // Wardrobe on a side wall, clear of the windows.
+  const robe = W >= bw + 43 && H > bl + 24;
+  const lw = Math.min(H * 0.45, 64);
   const ns = W > bw + 38;
   return {
     flat: <rect x={-bw / 2 - 16} y={top + bl * 0.4} width={bw + 32} height={bl * 0.82} rx={2} fill={master ? MAT.rugSage : MAT.rug} opacity={0.7} />,
@@ -89,10 +83,11 @@ function bedroom(W: number, H: number, master: boolean): Omit<Furnished, 'label'
         )}
         {robe && (
           <g>
-            <rect x={-W * 0.34} y={H / 2 - 17} width={W * 0.68} height={13} rx={1} fill={MAT.stone} />
-            {[0.25, 0.5, 0.75].map((f) => (
-              <line key={f} x1={-W * 0.34 + W * 0.68 * f} x2={-W * 0.34 + W * 0.68 * f} y1={H / 2 - 17} y2={H / 2 - 4} stroke="rgba(0,0,0,.12)" strokeWidth={0.7} />
-            ))}
+            <rect x={-W / 2 + 3} y={H / 2 - 3 - lw} width={15} height={lw} rx={1} fill="#e3d6c1" />
+            {Array.from({ length: Math.round(lw / 16) - 1 }, (_, i) => {
+              const y = H / 2 - 3 - lw + (lw * (i + 1)) / Math.round(lw / 16);
+              return <line key={i} x1={-W / 2 + 3} x2={-W / 2 + 18} y1={y} y2={y} stroke="rgba(0,0,0,.14)" strokeWidth={0.7} />;
+            })}
           </g>
         )}
         {!ns && W > 60 && H > 80 && plant(W / 2 - 11, -H / 2 + 12, 6)}
@@ -102,12 +97,12 @@ function bedroom(W: number, H: number, master: boolean): Omit<Furnished, 'label'
             <rect x={W / 2 - 34} y={H / 2 - 36} width={22} height={22} rx={5} fill={MAT.fabricDark} />
             <rect x={W / 2 - 31} y={H / 2 - 33} width={16} height={14} rx={3} fill={MAT.fabric} />
             <circle cx={W / 2 - 46} cy={H / 2 - 20} r={6} fill={MAT.woodLight} />
-            {plant(-W / 2 + 13, H / 2 - 13, 7)}
+            {!robe && plant(-W / 2 + 13, H / 2 - 13, 7)}
           </g>
         )}
       </>
     ),
-    label: [0, Math.min(H / 2 - 10, (foot + (robe ? H / 2 - 17 : H / 2)) / 2 + 3)],
+    label: [0, Math.min(H / 2 - 10, (foot + H / 2) / 2 + 3)],
   };
 }
 
@@ -306,13 +301,13 @@ function outdoor(W: number, H: number): Furnished {
 
 /** Furniture for a room, already turned and placed. */
 export function furnish(room: PlanRoom, u: PlanUnit): Furnished & { transform: string; at: (p: [number, number]) => [number, number] } {
-  const facades = roomFacades(room, u);
+  const facades = roomFacades(room);
   let back: Side = 'top';
   if (room.kind === 'outdoor') {
     // The side that touches the slab.
     const r = u.rect;
     back = room.x + room.w <= r.x + 0.5 ? 'right' : room.x >= r.x + r.w - 0.5 ? 'left' : room.y + room.h <= r.y + 0.5 ? 'bottom' : 'top';
-  } else if (/Study/.test(room.name)) back = facades[0] ?? 'top';
+  } else if (room.type === 'study') back = facades[0] ?? 'top';
   else if (facades.length) back = OPPOSITE[facades[0]];
   else back = room.w >= room.h ? 'top' : 'left';
   const a = ANGLE[back];
@@ -322,18 +317,20 @@ export function furnish(room: PlanRoom, u: PlanUnit): Furnished & { transform: s
   const cx = room.x + room.w / 2;
   const cy = room.y + room.h / 2;
   const name = room.name;
-  const f =
-    room.kind === 'outdoor'
+  const f: Furnished = !room.plain
+    ? // Shaped rooms (halls, L-shaped foyers) stay clear.
+      { flat: null, items: null, label: null }
+    : room.type === 'outdoor'
       ? outdoor(W, H)
-      : room.kind === 'foyer'
+      : room.type === 'foyer'
         ? foyer(W, H)
-        : /Bath/.test(name)
+        : room.type === 'bath'
           ? bath(W, H)
-          : /Kitchen/.test(name)
+          : room.type === 'kitchen'
             ? kitchen(W, H)
-            : /Study/.test(name)
+            : room.type === 'study'
               ? study(W, H)
-              : /Living/.test(name)
+              : room.type === 'living'
                 ? living(W, H)
                 : bedroom(W, H, /Master/.test(name));
   const rad = (a * Math.PI) / 180;

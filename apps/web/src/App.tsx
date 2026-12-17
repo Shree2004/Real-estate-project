@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { TowerPage } from './features/tower/TowerPage';
 import { FloorPage } from './features/floor/FloorPage';
-import { UnitPlaceholder } from './features/unit/UnitPlaceholder';
+import { UnitPage } from './features/unit/UnitPage';
 
 // Admin is a separate lazy-loaded chunk so buyers never download it.
 const AdminApp = lazy(() => import('./admin/AdminApp'));
@@ -32,7 +32,7 @@ export function App() {
           />
         )}
         <Route path="/floor/:floor" element={<FloorPage />} />
-        <Route path="/unit/:unit" element={<UnitPlaceholder />} />
+        <Route path="/unit/:unit" element={<UnitPage />} />
         <Route path="*" element={<TowerPage />} />
       </Routes>
     </BrowserRouter>
