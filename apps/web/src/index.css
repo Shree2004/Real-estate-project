@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/fraunces';
+@import '@fontsource-variable/fraunces/wght-italic.css';
 @import '@fontsource-variable/manrope';
 
 /* Design tokens — original identity for the platform demo. */
@@ -7,7 +8,8 @@
   --font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
   --font-sans: 'Manrope Variable', ui-sans-serif, system-ui, sans-serif;
 
-  --color-ink-950: #070b15;
+  --color-paper: #ffffff;
+  --color-ink-950: #0e1014;
   --color-ink-900: #0a0f1c;
   --color-ink-800: #111a2e;
   --color-ink-700: #1b2642;
@@ -15,6 +17,7 @@
   --color-mist-300: #c3cad8;
   --color-mist-500: #8a93a8;
 
+  /* Champagne: a muted, metallic accent used sparingly. */
   --color-brass-300: #f0cf96;
   --color-brass-400: #e3b873;
   --color-brass-500: #d9a85b;
@@ -45,26 +48,102 @@
 }
 
 @layer components {
-  /* Frosted glass panel used for all overlays. */
+  /* Frosted glass for controls floating over the photo. */
   .glass {
     background: linear-gradient(
       155deg,
-      color-mix(in oklab, var(--color-ink-800) 62%, transparent),
-      color-mix(in oklab, var(--color-ink-950) 48%, transparent)
+      color-mix(in oklab, var(--color-ink-800) 55%, transparent),
+      color-mix(in oklab, var(--color-ink-950) 40%, transparent)
     );
     backdrop-filter: blur(18px) saturate(140%);
     -webkit-backdrop-filter: blur(18px) saturate(140%);
-    border: 1px solid rgb(255 255 255 / 0.09);
+    border: 1px solid rgb(255 255 255 / 0.12);
     box-shadow:
-      0 20px 50px -20px rgb(0 0 0 / 0.55),
-      inset 0 1px 0 rgb(255 255 255 / 0.06);
+      0 20px 50px -20px rgb(0 0 0 / 0.5),
+      inset 0 1px 0 rgb(255 255 255 / 0.08);
   }
   .eyebrow {
-    font-size: 0.68rem;
-    letter-spacing: 0.24em;
+    font-size: 0.64rem;
+    letter-spacing: 0.32em;
     text-transform: uppercase;
+    font-weight: 500;
+    color: var(--color-mist-500);
+  }
+
+  /* Buttons: square, hairline, small tracked capitals. */
+  .btn {
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.9rem;
+    overflow: hidden;
+    padding: 0.85rem 1.5rem;
+    font-size: 0.66rem;
     font-weight: 600;
-    color: var(--color-mist-300);
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transition: color 0.45s var(--ease-out-soft), border-color 0.45s var(--ease-out-soft);
+  }
+  .btn::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    transform: scaleX(0);
+    transform-origin: right;
+    transition: transform 0.55s var(--ease-out-soft);
+  }
+  .btn:hover::before,
+  .btn:focus-visible::before {
+    transform: scaleX(1);
+    transform-origin: left;
+  }
+  /* Outline: fills with champagne on hover. */
+  .btn-line {
+    color: var(--color-mist-100);
+    border: 1px solid rgb(228 210 178 / 0.55);
+  }
+  .btn-line::before {
+    background: var(--color-brass-300);
+  }
+  .btn-line:hover,
+  .btn-line:focus-visible {
+    color: var(--color-ink-950);
+    border-color: var(--color-brass-300);
+  }
+  /* Solid: ivory that turns champagne on hover. */
+  .btn-solid {
+    color: var(--color-ink-950);
+    background: var(--color-mist-100);
+  }
+  .btn-solid::before {
+    background: var(--color-brass-300);
+  }
+
+  /* Text link with a short rule that extends on hover. */
+  .link-rule {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.85rem;
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: var(--color-brass-300);
+  }
+  .link-rule::after {
+    content: '';
+    height: 1px;
+    width: 1.75rem;
+    background: currentColor;
+    transition: width 0.45s var(--ease-out-soft);
+  }
+  .link-rule:hover::after,
+  .group:hover .link-rule::after {
+    width: 3rem;
   }
 }
 
@@ -72,6 +151,10 @@
 @keyframes loading {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
+}
+@keyframes lineIn {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 @keyframes cardIn {
   from { opacity: 0; transform: translateX(-8px); }

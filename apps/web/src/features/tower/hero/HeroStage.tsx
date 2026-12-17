@@ -10,8 +10,9 @@ import {
   type MouseEvent as RMouseEvent,
   type PointerEvent as RPointerEvent,
 } from 'react';
-import { floorSummary, formatINR, type Point, type Project, type TimeOfDay, type Tower } from '@re/shared';
+import { floorSummary, type Point, type Project, type TimeOfDay, type Tower } from '@re/shared';
 import { floorAt, floorQuad, polygonPoints, prepareFaces } from './elevation';
+import { FloorCard } from './FloorCard';
 import { useHeroAssets, type HeroManifest, type LayerRect } from './useHeroAssets';
 
 /**
@@ -67,17 +68,18 @@ interface Layout {
   mobile: boolean;
 }
 
+/** Fits the photo to the hero frame (vw × vh is the frame's own size, not the window's). */
 function computeLayout(vw: number, vh: number, roof: number, bWidth: number, bCentre: number): Layout {
   const mobile = vw < 768;
   if (mobile) {
-    // Phones: the tower sits between the time toggle and the bottom sheet.
-    const bottom = vh - 70;
-    const F = Math.min((bottom - 130) / (1 - roof), (0.9 * vw) / bWidth);
+    // Phones: the tower sits between the header and the bottom card.
+    const bottom = vh - 120;
+    const F = Math.min((bottom - 84) / (1 - roof), (0.9 * vw) / bWidth);
     return { vw, vh, F, X0: vw * 0.5 - bCentre * F, Y0: bottom - F, mobile };
   }
-  // Roof ~9% below the top, photo bottom just under the viewport bottom.
-  const F = Math.min((vh * 0.91) / (1 - roof), (0.62 * vw) / bWidth);
-  return { vw, vh, F, X0: vw * 0.53 - bCentre * F, Y0: vh - F + 14, mobile };
+  // Tower centred; roof clear of the header, photo bottom just under the viewport bottom.
+  const F = Math.min((vh * 0.88) / (1 - roof), (0.56 * vw) / bWidth);
+  return { vw, vh, F, X0: vw * 0.5 - bCentre * F, Y0: vh - F + 14, mobile };
 }
 
 const rectStyle = (r: LayerRect, L: Layout): CSSProperties => ({
@@ -99,19 +101,19 @@ const masked = (url: string): CSSProperties => ({
 // CSS grades per time of day. Filter lists keep the same functions so they animate.
 const GRADE: Record<TimeOfDay, Record<LayerName, string>> = {
   day: {
-    sky: 'brightness(1.03) saturate(1.12) contrast(1.03) sepia(0) hue-rotate(0deg)',
-    building: 'brightness(1.03) saturate(1.06) contrast(1.05) sepia(0) hue-rotate(0deg)',
-    fg: 'brightness(0.98) saturate(1.08) contrast(1.04) sepia(0) hue-rotate(0deg)',
+    sky: 'brightness(1.1) saturate(1.45) contrast(1.04) sepia(0) hue-rotate(-4deg)',
+    building: 'brightness(1.07) saturate(1.18) contrast(1.04) sepia(0.06) hue-rotate(0deg)',
+    fg: 'brightness(1.04) saturate(1.28) contrast(1.03) sepia(0.04) hue-rotate(0deg)',
   },
   evening: {
-    sky: 'brightness(0.97) saturate(1.3) contrast(1.06) sepia(0.38) hue-rotate(-14deg)',
-    building: 'brightness(0.95) saturate(1.18) contrast(1.08) sepia(0.3) hue-rotate(-8deg)',
-    fg: 'brightness(0.74) saturate(1.12) contrast(1.06) sepia(0.22) hue-rotate(-6deg)',
+    sky: 'brightness(1.08) saturate(1.3) contrast(1.14) sepia(0.12) hue-rotate(-6deg)',
+    building: 'brightness(1.04) saturate(1.3) contrast(1.06) sepia(0.2) hue-rotate(-8deg)',
+    fg: 'brightness(0.84) saturate(1.3) contrast(1.05) sepia(0.18) hue-rotate(-8deg)',
   },
   night: {
-    sky: 'brightness(0.3) saturate(0.55) contrast(1.2) sepia(0) hue-rotate(12deg)',
-    building: 'brightness(0.27) saturate(0.45) contrast(1.15) sepia(0) hue-rotate(0deg)',
-    fg: 'brightness(0.13) saturate(0.4) contrast(1.1) sepia(0) hue-rotate(0deg)',
+    sky: 'brightness(0.62) saturate(1) contrast(1.15) sepia(0) hue-rotate(0deg)',
+    building: 'brightness(0.52) saturate(0.85) contrast(1.08) sepia(0) hue-rotate(0deg)',
+    fg: 'brightness(0.32) saturate(0.9) contrast(1.05) sepia(0) hue-rotate(0deg)',
   },
 };
 
@@ -139,12 +141,28 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     return { roof: Math.min(...ys) / el.height, width: (maxX - minX) / el.width, centre: (minX + maxX) / 2 / el.width };
   }, [el]);
 
+  // The stage fills its parent (the rounded frame); measure that, not the window.
   const [size, setSize] = useState(() => ({ vw: window.innerWidth, vh: window.innerHeight }));
-  useEffect(() => {
-    const onResize = () => setSize({ vw: window.innerWidth, vh: window.innerHeight });
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+  const rootEl = useRef<HTMLDivElement | null>(null);
+  const observer = useRef<ResizeObserver | null>(null);
+  const rootRef = useCallback((node: HTMLDivElement | null) => {
+    observer.current?.disconnect();
+    rootEl.current = node;
+    if (!node) return;
+    const measure = () => {
+      const r = node.getBoundingClientRect();
+      if (r.width && r.height) setSize((s) => (s.vw === r.width && s.vh === r.height ? s : { vw: r.width, vh: r.height }));
+    };
+    measure();
+    observer.current = new ResizeObserver(measure);
+    observer.current.observe(node);
   }, []);
+  useEffect(() => () => observer.current?.disconnect(), []);
+  /** Viewport point → stage point. */
+  const local = (clientX: number, clientY: number): Point => {
+    const r = rootEl.current?.getBoundingClientRect();
+    return r ? [clientX - r.left, clientY - r.top] : [clientX, clientY];
+  };
   const L = useMemo(
     () => computeLayout(size.vw, size.vh, frameInfo.roof, frameInfo.width, frameInfo.centre),
     [size, frameInfo],
@@ -299,6 +317,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   // ---------- pointer → floor ----------
   const lastTap = useRef<number | null>(null);
   const pickFloor = (clientX: number, clientY: number) => {
+    [clientX, clientY] = local(clientX, clientY);
     const a = anim.current;
     const amp = L.mobile ? 4 : 10;
     const offX = -a.smoothed[0] * amp;
@@ -310,7 +329,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   const busy = () => zooming || anim.current.intro.active;
 
   const onPointerMove = (e: RPointerEvent) => {
-    anim.current.pointer = [(e.clientX / L.vw) * 2 - 1, (e.clientY / L.vh) * 2 - 1];
+    const [px, py] = local(e.clientX, e.clientY);
+    anim.current.pointer = [(px / L.vw) * 2 - 1, (py / L.vh) * 2 - 1];
     if (e.pointerType !== 'mouse' || busy()) return;
     const f = pickFloor(e.clientX, e.clientY);
     if (f !== hovered) onHover(f);
@@ -337,12 +357,12 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   // ---------- render ----------
   if (!manifest) {
     return (
-      <div className="absolute inset-0 grid place-items-center bg-ink-900">
+      <div ref={rootRef} className="absolute inset-0 grid place-items-center bg-ink-900">
         <div className="text-center">
           <div className="mx-auto h-px w-40 overflow-hidden bg-white/10">
             <div className="h-full w-1/3 animate-[loading_1.2s_ease-in-out_infinite] bg-brass-400" />
           </div>
-          <p className="eyebrow mt-4">{project.name}</p>
+          <p className="eyebrow mt-4">{project.branding.wordmark}</p>
         </div>
       </div>
     );
@@ -362,11 +382,12 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     const right = pts.reduce((m, p) => (p[0] > m[0] ? p : m));
     const ys = pts.filter((p) => p[0] > right[0] - 400).map((p) => p[1]);
     const [lx, ly] = toScreen([right[0], (Math.min(...ys) + Math.max(...ys)) / 2]);
-    card = { lx, ly, x: lx + Math.max(60, L.F * 0.06), y: ly };
+    card = { lx, ly, x: lx + Math.max(56, L.F * 0.05), y: ly };
   }
 
   return (
     <div
+      ref={rootRef}
       className="absolute inset-0 overflow-hidden bg-ink-900 select-none"
       style={{ cursor: hovered !== null && !zooming ? 'pointer' : 'default' }}
       onPointerMove={onPointerMove}
@@ -379,12 +400,14 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         <div className="absolute inset-0" style={fade(night, { background: 'linear-gradient(#03081a, #0a1533 55%, #1a2550)' })} />
         <div style={rectStyle(manifest.sky, L)}>
           <img src={url(manifest.sky.file)} alt="" draggable={false} className="size-full" style={{ filter: GRADE[time].sky, transition: 'filter 1.2s ease' }} />
-          {/* Evening: warm low sun from the right. */}
-          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'soft-light', background: 'linear-gradient(to top, rgba(255,140,80,.75), rgba(255,190,140,.35) 45%, rgba(90,110,170,.25))' })} />
-          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'screen', background: 'radial-gradient(60% 45% at 68% 78%, rgba(255,190,120,.55), rgba(255,160,90,.12) 45%, transparent 70%)' })} />
-          {/* Night: blue hour sky with a warm city glow on the horizon. */}
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'multiply', background: 'linear-gradient(#24346d, #3a4d8e 60%, #6a6aa0)' })} />
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'screen', background: 'radial-gradient(70% 30% at 50% 100%, rgba(255,150,90,.35), transparent 70%)' })} />
+          {/* Evening: sunset colours on the clouds, a low sun glowing from the right. */}
+          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'color', background: 'linear-gradient(to top, rgba(255,140,60,.85), rgba(255,110,96,.8) 25%, rgba(222,92,140,.72) 48%, rgba(124,96,184,.66) 72%, rgba(62,92,170,.6))' })} />
+          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'soft-light', background: 'linear-gradient(to top, rgba(255,170,90,.9), rgba(255,140,120,.35) 50%, rgba(80,100,190,.3))' })} />
+          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'screen', background: 'radial-gradient(55% 42% at 80% 82%, rgba(255,206,140,.85), rgba(255,150,90,.3) 40%, transparent 72%)' })} />
+          {/* Night: deep blue sky, clouds still visible, warm city glow on the horizon. */}
+          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'color', background: 'linear-gradient(rgba(26,44,120,.9), rgba(44,66,150,.85) 55%, rgba(98,78,150,.8) 82%, rgba(170,96,110,.75))' })} />
+          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'screen', background: 'linear-gradient(rgba(30,50,130,.35), transparent 60%)' })} />
+          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'screen', background: 'radial-gradient(75% 34% at 50% 100%, rgba(255,150,90,.5), rgba(200,100,140,.18) 50%, transparent 75%)' })} />
         </div>
       </div>
 
@@ -393,12 +416,14 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         <div style={rectStyle(manifest.building, L)}>
           <img src={url(manifest.building.file)} alt={`${project.name} ${tower.name}`} draggable={false} className="size-full" style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }} />
           {/* Evening: sun from the right, the left faces fall into shade. */}
-          <div className="absolute inset-0" style={fade(evening, { ...masked(url(manifest.building.file)), mixBlendMode: 'soft-light', background: 'linear-gradient(to left, rgba(255,150,80,.8), rgba(255,170,110,.25) 60%, rgba(255,170,110,0))' })} />
-          <div className="absolute inset-0" style={fade(evening || night, { ...masked(url(manifest.building.file)), mixBlendMode: 'multiply', background: 'linear-gradient(to top, rgba(40,30,50,.45), transparent 50%)' })} />
-          <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'multiply', background: '#4d63a8' })} />
+          <div className="absolute inset-0" style={fade(evening, { ...masked(url(manifest.building.file)), mixBlendMode: 'soft-light', background: 'linear-gradient(to left, rgba(255,150,70,.95), rgba(255,140,110,.45) 55%, rgba(200,120,170,.25))' })} />
+          <div className="absolute inset-0" style={fade(evening, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', background: 'linear-gradient(to left, rgba(255,176,96,.32), transparent 45%)' })} />
+          <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'multiply', background: 'linear-gradient(to top, rgba(40,30,60,.35), transparent 45%)' })} />
+          <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'multiply', background: '#7085c8' })} />
+          <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', background: 'linear-gradient(rgba(60,90,190,.22), transparent 55%)' })} />
           {/* Night: lit windows and a soft glow around them. */}
-          <img src={url(manifest.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { mixBlendMode: 'screen', transitionDelay: night ? '0.5s' : '0s' })} />
-          <img src={url(manifest.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { mixBlendMode: 'screen', filter: 'blur(14px) brightness(1.4)', transitionDelay: night ? '0.7s' : '0s' })} />
+          <img src={url(manifest.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', transitionDelay: night ? '0.5s' : '0s' })} />
+          <img src={url(manifest.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', filter: 'blur(14px) brightness(1.4)', transitionDelay: night ? '0.7s' : '0s' })} />
           <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', background: 'linear-gradient(to top, rgba(255,190,120,.28), transparent 28%)' })} />
         </div>
 
@@ -409,7 +434,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
             .map((f, i) => {
               const top = floorQuad(f, floorCount + 1);
               const bottom = floorQuad(f, 0);
-              return <polygon key={i} points={polygonPoints([top[0], top[1], bottom[2], bottom[3]])} fill="rgba(70,80,125,.42)" />;
+              return <polygon key={i} points={polygonPoints([top[0], top[1], bottom[2], bottom[3]])} fill="rgba(120,100,170,.34)" />;
             })}
         </svg>
 
@@ -436,30 +461,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           ))}
         </svg>
 
-        {card && summary && !zooming && (
-          <>
-            <div
-              className="pointer-events-none absolute h-px origin-left bg-gradient-to-r from-brass-300 to-brass-300/30"
-              style={{ left: card.lx + 6, top: card.ly, width: card.x - card.lx - 6 }}
-            />
-            <div className="pointer-events-none absolute size-2 -translate-1/2 rounded-full bg-brass-300 shadow-[0_0_12px_rgba(240,207,150,.9)]" style={{ left: card.lx + 6, top: card.ly }} />
-            <div
-              key={summary.floorNumber}
-              className="glass pointer-events-none absolute w-60 -translate-y-1/2 animate-[cardIn_.28s_var(--ease-out-soft)] rounded-2xl px-5 py-4"
-              style={{ left: card.x, top: card.y }}
-            >
-              <div className="flex items-baseline gap-3">
-                <span className="eyebrow">Floor</span>
-                <span className="font-display text-4xl font-light tabular-nums">{summary.floorNumber}</span>
-              </div>
-              <p className="mt-1 text-[13px] text-mist-100">
-                <strong className="font-semibold text-status-available">{summary.available}</strong> of {summary.total} homes available
-              </p>
-              {summary.minPrice !== null && <p className="mt-0.5 text-xs text-mist-300">From {formatINR(summary.minPrice)}</p>}
-              <p className="mt-3 text-[10px] font-bold uppercase tracking-[0.2em] text-brass-400">Click to step inside →</p>
-            </div>
-          </>
-        )}
+        {card && summary && !zooming && <FloorCard summary={summary} anchor={[card.lx + 8, card.ly]} at={[card.x, card.y]} />}
       </div>
 
       {/* ---- Foreground ---- */}

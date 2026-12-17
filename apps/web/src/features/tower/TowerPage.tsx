@@ -3,9 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { NavBar } from '../../components/NavBar';
 import { useProject } from '../../data/useProject';
 import { useViewer } from '../../store/viewer';
-import { FloorPanel } from './FloorPanel';
+import { FloorDetails } from './FloorDetails';
 import { FloorRail } from './FloorRail';
-import { TimeToggle } from './TimeToggle';
 import { HeroStage, type HeroHandle } from './hero/HeroStage';
 
 /** S1 — the tower photograph with floor picking. */
@@ -48,25 +47,18 @@ export function TowerPage() {
         returnFrom={returnFrom}
       />
 
-      {/* Soft edge gradients keep overlays legible over a bright sky. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-ink-950/50 to-transparent" />
-      <div className="pointer-events-none absolute inset-y-0 left-0 hidden w-[460px] bg-gradient-to-r from-ink-950/40 to-transparent md:block" />
+      {/* Soft shade at the top keeps the header legible over a bright sky. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-ink-950/45 to-transparent" />
 
       <div className={`pointer-events-none absolute inset-0 ${chrome}`}>
         <NavBar project={project} />
-        <FloorPanel project={project} tower={tower} onOpen={openFloor} />
+        <FloorDetails project={project} tower={tower} onOpen={openFloor} />
         <FloorRail project={project} tower={tower} onOpen={openFloor} />
 
-        <div className="absolute left-1/2 top-20 z-20 -translate-x-1/2 md:bottom-6 md:left-auto md:right-6 md:top-auto md:translate-x-0 lg:right-10">
-          <TimeToggle />
-        </div>
-        <p className="absolute bottom-7 left-1/2 z-10 hidden -translate-x-1/2 text-[10px] uppercase tracking-[0.28em] text-mist-100/80 lg:block">
-          Hover over a floor to explore
-        </p>
-        <footer className="absolute bottom-2 left-6 z-10 hidden text-[9px] uppercase tracking-[0.24em] text-mist-300/60 md:block lg:left-10">
-          Demo concept · RERA {project.reraNo} · Photo{' '}
+        <footer className="absolute bottom-2.5 left-6 z-10 hidden text-[9px] tracking-[0.22em] text-white/55 uppercase md:block lg:left-8">
+          RERA {project.reraNo} · Photo{' '}
           <a
-            className="pointer-events-auto underline-offset-2 hover:underline"
+            className="pointer-events-auto underline-offset-2 hover:text-white hover:underline"
             href={tower.elevation.credit.url}
             target="_blank"
             rel="noreferrer"

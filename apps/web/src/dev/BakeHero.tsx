@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { aravaliCrest, type Point } from '@re/shared';
-import { photoToFace, prepareFaces } from '../features/tower/hero/elevation';
+import { applyHomography, photoToFace, prepareFaces } from '../features/tower/hero/elevation';
 
 /**
  * Dev-only bake page (/dev/bake-hero). Turns the raw hero photo into depth layers:
@@ -259,6 +259,105 @@ function extend(src: HTMLCanvasElement, leftStrip: number, rightStrip: number, m
   return out;
 }
 
+
+/** Where each face gets balconies, as [u0, u1] spans across the face. */
+const BALCONY_SPANS: Record<number, [number, number][]> = {
+  0: [[0.03, 0.41], [0.59, 0.97]],
+  1: [[0.04, 0.96]],
+  3: [[0.04, 0.96]],
+};
+
+/** Where the floor slab sits relative to the face's level grid (in storeys). */
+const SLAB_OFFSET: Record<number, number> = { 0: 0.17, 1: 0, 3: 0 };
+
+/**
+ * Glass balconies drawn in perspective on each facade.
+ * mode 'color' paints the building layer; 'mask' paints the slab edge in black
+ * onto the night-window layer so it reads against lit rooms.
+ */
+function drawBalconies(g: CanvasRenderingContext2D, ox: number, oy: number, mode: 'color' | 'mask') {
+  const faces = prepareFaces(el);
+  const color = mode === 'color';
+  g.save();
+  g.globalCompositeOperation = color ? 'source-atop' : 'source-over';
+
+  faces.forEach((f, fi) => {
+    const spans = BALCONY_SPANS[fi];
+    if (!spans) return;
+    const [top, bottom] = f.levels;
+    const at = (u: number, L: number): Point => {
+      const [x, y] = applyHomography(f.h, u, (top - L) / (top - bottom));
+      return [x * K - ox, y * K - oy];
+    };
+    const quad = (u0: number, u1: number, La: number, Lb: number) => {
+      const pts = [at(u0, Lb), at(u1, Lb), at(u1, La), at(u0, La)];
+      g.beginPath();
+      g.moveTo(pts[0][0], pts[0][1]);
+      for (const p of pts.slice(1)) g.lineTo(p[0], p[1]);
+      g.closePath();
+    };
+    const vgrad = (u: number, La: number, Lb: number, stops: [number, string][]) => {
+      const [x0, y0] = at(u, La);
+      const [x1, y1] = at(u, Lb);
+      const gr = g.createLinearGradient(x0, y0, x1, y1);
+      for (const [t, c] of stops) gr.addColorStop(t, c);
+      return gr;
+    };
+
+    for (let n = bottom + 1; n <= Math.min(top, FLOORS); n++) {
+      const slab = n - 1 + (SLAB_OFFSET[fi] ?? 0); // floor level of storey n
+      spans.forEach(([u0, u1]) => {
+        const um = (u0 + u1) / 2;
+
+        if (color) {
+          // Shadow the slab casts on the wall below.
+          quad(u0, u1, slab - 0.3, slab);
+          g.fillStyle = vgrad(um, slab, slab - 0.3, [
+            [0, 'rgba(38,32,28,0.38)'],
+            [1, 'rgba(38,32,28,0)'],
+          ]);
+          g.fill();
+        }
+
+        if (!color) {
+          quad(u0, u1, slab - 0.07, slab);
+          g.fillStyle = '#000';
+          g.fill();
+          return;
+        }
+
+        // Glass balustrade.
+        quad(u0, u1, slab, slab + 0.36);
+        g.fillStyle = vgrad(um, slab, slab + 0.36, [
+          [0, 'rgba(150,186,198,0.34)'],
+          [1, 'rgba(196,220,228,0.12)'],
+        ]);
+        g.fill();
+        // Posts and handrail.
+        const posts = Math.max(2, Math.round((u1 - u0) * f.bays * 2));
+        for (let k = 0; k <= posts; k++) {
+          const u = u0 + ((u1 - u0) * k) / posts;
+          quad(u - 0.0025, u + 0.0025, slab, slab + 0.36);
+          g.fillStyle = 'rgba(214,208,200,0.75)';
+          g.fill();
+        }
+        quad(u0, u1, slab + 0.345, slab + 0.375);
+        g.fillStyle = 'rgba(236,232,226,0.95)';
+        g.fill();
+        // Slab edge, a little thicker than a floor line so it reads as a projecting balcony.
+        quad(u0 - 0.004, u1 + 0.004, slab - 0.075, slab);
+        g.fillStyle = vgrad(um, slab, slab - 0.075, [
+          [0, '#f6f3ee'],
+          [0.75, '#e2ddd4'],
+          [1, '#b9b2a8'],
+        ]);
+        g.fill();
+      });
+    }
+  });
+  g.restore();
+}
+
 async function save(name: string, c: HTMLCanvasElement, q = 0.86) {
   const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/webp', q));
   const res = await fetch(`/__bake/save?file=${name}`, { method: 'POST', body: blob });
@@ -384,6 +483,7 @@ async function bake(log: (s: string) => void) {
       out.data[o * 4 + 3] = building[i] * 255;
     }
     g.putImageData(out, 0, 0);
+    drawBalconies(g, bx, by, 'color');
     log(`building.webp ${(await save('building.webp', c, 0.88)) >> 10} KB`);
   }
 
@@ -439,6 +539,7 @@ async function bake(log: (s: string) => void) {
         }
       }
     g.putImageData(out, 0, 0);
+    drawBalconies(g, bx, by, 'mask');
     log(`windows.webp ${(await save('windows.webp', c, 0.82)) >> 10} KB`);
   }
 

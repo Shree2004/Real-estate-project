@@ -27,15 +27,15 @@ export function FloorRail({ project, tower, onOpen }: { project: Project; tower:
             aria-label={`Floor ${f.number}, ${s.available} of ${s.total} available`}
           >
             <span
-              className={`text-[10px] font-semibold tabular-nums transition-all ${
+              className={`text-[10px] font-medium tracking-[0.12em] tabular-nums transition-all ${
                 active ? 'translate-x-0 text-brass-300 opacity-100' : 'translate-x-1 text-mist-500 opacity-0 group-hover:opacity-100'
               }`}
             >
               {f.number}
             </span>
             <span
-              className={`block h-[2px] rounded-full transition-all duration-200 ${
-                active ? 'w-8 bg-brass-400' : soldOut ? 'w-3 bg-white/15' : 'w-4 bg-white/45 group-hover:w-6'
+              className={`block h-px transition-all duration-300 ${
+                active ? 'w-9 bg-brass-300' : soldOut ? 'w-3 bg-white/20' : 'w-5 bg-white/55 group-hover:w-7'
               }`}
             />
           </button>

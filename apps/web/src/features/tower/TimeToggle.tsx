@@ -8,27 +8,30 @@ const OPTIONS: { id: TimeOfDay; label: string }[] = [
   { id: 'night', label: 'Night' },
 ];
 
-export function TimeToggle() {
+/** Time of day as a segmented control, sized to sit on frosted glass. */
+export function TimeToggle({ className = '' }: { className?: string }) {
   const time = useViewer((s) => s.timeOfDay);
   const setTime = useViewer((s) => s.setTimeOfDay);
   return (
-    <div className="glass pointer-events-auto relative flex rounded-full p-1" role="radiogroup" aria-label="Time of day">
+    <div className={`flex rounded-full border border-white/12 bg-ink-950/35 p-1 ${className}`} role="radiogroup" aria-label="Time of day">
       {OPTIONS.map((o) => (
         <button
           key={o.id}
           role="radio"
           aria-checked={time === o.id}
           onClick={() => setTime(o.id)}
-          className="relative z-10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em]"
+          className={`relative flex-1 rounded-full px-3.5 py-2 text-[12px] font-medium tracking-[0.04em] transition-colors duration-300 ${
+            time === o.id ? 'text-ink-950' : 'text-white/65 hover:text-white'
+          }`}
         >
           {time === o.id && (
             <motion.span
-              layoutId="time-pill"
-              className="absolute inset-0 -z-10 rounded-full bg-white/12"
-              transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+              layoutId="time-seg"
+              className="absolute inset-0 rounded-full bg-white/90 shadow-[0_2px_10px_rgba(0,0,0,.18)]"
+              transition={{ type: 'spring', stiffness: 420, damping: 36 }}
             />
           )}
-          <span className={time === o.id ? 'text-mist-100' : 'text-mist-500 hover:text-mist-300'}>{o.label}</span>
+          <span className="relative">{o.label}</span>
         </button>
       ))}
     </div>

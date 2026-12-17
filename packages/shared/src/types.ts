@@ -3,8 +3,10 @@ export type UnitStatus = 'available' | 'sold' | 'hold';
 export type TimeOfDay = 'day' | 'evening' | 'night';
 
 export interface Branding {
-  /** Short wordmark shown in the nav bar. */
+  /** The realtor or developer group's name, shown as the nav bar wordmark. */
   wordmark: string;
+  /** Initials for the logo mark. */
+  monogram: string;
   /** Accent colour (CTAs, highlights). */
   accent: string;
 }

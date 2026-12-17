@@ -118,7 +118,7 @@ export const aravaliCrest: Project = {
   city: 'Gurugram',
   reraNo: 'DEMO-RERA-0000 (placeholder)',
   contact: { phone: '+91 00000 00000', whatsapp: '+91 00000 00000' },
-  branding: { wordmark: 'ARAVALI CREST', accent: '#d9a85b' },
+  branding: { wordmark: 'Realtors Group', monogram: 'RG', accent: '#c4a374' },
   towers: [
     {
       id: TOWER_ID,
