@@ -20,10 +20,10 @@ function mulberry32(seed: number) {
  * Two towers on the same calibrated photo. Tower A has 22 floors, Tower B 16; in each
  * the top two floors are penthouse floors (1 home per wing), the rest typical (4 homes).
  */
-// Site plan in tower widths: A to the north-west, B to the south-east of the site centre.
+// Site plan in tower widths: the two towers stand side by side, B just a little behind A.
 const TOWERS: { id: string; name: string; floors: number; seed: number; unitPrefix: string; site: [number, number] }[] = [
-  { id: 'tower-a', name: 'Tower A', floors: 22, seed: 7, unitPrefix: '', site: [-0.6, 0.45] },
-  { id: 'tower-b', name: 'Tower B', floors: 16, seed: 19, unitPrefix: 'B', site: [0.9, -0.75] },
+  { id: 'tower-a', name: 'Tower A', floors: 22, seed: 7, unitPrefix: '', site: [-0.2, 0.55] },
+  { id: 'tower-b', name: 'Tower B', floors: 16, seed: 19, unitPrefix: 'B', site: [0.2, -0.6] },
 ];
 
 /**
@@ -129,7 +129,7 @@ export const aravaliCrest: Project = {
   // Camera stops on the circle round the site: west looking at Tower A, south looking at Tower B.
   views: [
     { id: 'west', angle: 180, towerId: 'tower-a' },
-    { id: 'south', angle: 265, towerId: 'tower-b' },
+    { id: 'south', angle: 240, towerId: 'tower-b' },
   ],
   floorPlates,
   unitTypes,
