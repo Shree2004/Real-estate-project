@@ -1,11 +1,15 @@
 import { motion } from 'motion/react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useProject } from '../../data/useProject';
 
 /** Placeholder until Step 2 (floor plan screen). Arrives from the tower fly-in. */
 export function FloorPlaceholder() {
   const { floor } = useParams();
   const navigate = useNavigate();
   const n = Number(floor);
+  const [params] = useSearchParams();
+  const project = useProject();
+  const tower = project.towers.find((t) => t.id === params.get('tower')) ?? project.towers[0];
   return (
     <div className="relative grid min-h-full place-items-center overflow-hidden bg-ink-900 p-8">
       {/* Continues the fly-in: light from the floor we just entered settles. */}
@@ -23,11 +27,13 @@ export function FloorPlaceholder() {
         animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }}
         transition={{ duration: 0.7, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
       >
-        <p className="eyebrow">Floor {floor}</p>
+        <p className="eyebrow">
+          {tower.name} · Floor {floor}
+        </p>
         <h1 className="mt-3 font-display text-3xl font-light">Floor plan view</h1>
         <p className="mt-3 text-sm text-mist-300">The interactive floor plan for this floor arrives in Step 2.</p>
         <button
-          onClick={() => navigate('/', { state: Number.isFinite(n) ? { fromFloor: n } : null })}
+          onClick={() => navigate(`/?tower=${tower.id}`, { state: Number.isFinite(n) ? { fromFloor: n } : null })}
           className="link-rule mt-8 flex-row-reverse"
         >
           Back to the tower

@@ -16,11 +16,14 @@ function mulberry32(seed: number) {
   };
 }
 
-const TOWER_ID = 'tower-a';
-
-/** Floors 1–20 are typical (4 homes); 21–22 are penthouse floors (1 home per wing). */
-const FLOOR_COUNT = 22;
-const PENTHOUSE_FROM = 21;
+/**
+ * Two towers on the same calibrated photo. Tower A has 22 floors, Tower B 16; in each
+ * the top two floors are penthouse floors (1 home per wing), the rest typical (4 homes).
+ */
+const TOWERS = [
+  { id: 'tower-a', name: 'Tower A', floors: 22, seed: 7, unitPrefix: '' },
+  { id: 'tower-b', name: 'Tower B', floors: 16, seed: 19, unitPrefix: 'B' },
+];
 
 /**
  * The hero photo with its floors calibrated: two linked towers, each seen on two faces.
@@ -82,33 +85,35 @@ const floorPlates: FloorPlate[] = [
   { id: 'fp-typical', name: 'Typical floor', slots: typicalSlots },
   { id: 'fp-penthouse', name: 'Penthouse floor', slots: penthouseSlots },
 ];
-const plateFor = (n: number) => floorPlates[n >= PENTHOUSE_FROM ? 1 : 0];
-
-const rand = mulberry32(7);
-const floors: Floor[] = [];
 const units: Unit[] = [];
 
-for (let n = 1; n <= FLOOR_COUNT; n++) {
-  const plate = plateFor(n);
-  floors.push({ number: n, floorPlateId: plate.id });
-  for (const slot of plate.slots) {
-    const type = unitTypes.find((t) => t.id === slot.unitTypeId)!;
-    // Higher floors sell faster in this sample data.
-    const r = rand();
-    const soldChance = 0.22 + n * 0.012;
-    const status: UnitStatus = r < soldChance ? 'sold' : r < soldChance + 0.08 ? 'hold' : 'available';
-    const ratePerSqft = 11800 + n * 140; // floor-rise
-    units.push({
-      id: `${n}${slot.code}`,
-      towerId: TOWER_ID,
-      floorNumber: n,
-      slotCode: slot.code,
-      unitTypeId: type.id,
-      status,
-      price: Math.round((type.carpetArea * ratePerSqft) / 10000) * 10000,
-    });
+function buildTower(t: (typeof TOWERS)[number]) {
+  const rand = mulberry32(t.seed);
+  const floors: Floor[] = [];
+  for (let n = 1; n <= t.floors; n++) {
+    const plate = floorPlates[n > t.floors - 2 ? 1 : 0];
+    floors.push({ number: n, floorPlateId: plate.id });
+    for (const slot of plate.slots) {
+      const type = unitTypes.find((u) => u.id === slot.unitTypeId)!;
+      // Higher floors sell faster in this sample data.
+      const r = rand();
+      const soldChance = 0.22 + n * 0.012;
+      const status: UnitStatus = r < soldChance ? 'sold' : r < soldChance + 0.08 ? 'hold' : 'available';
+      const ratePerSqft = 11800 + n * 140; // floor-rise
+      units.push({
+        id: `${t.unitPrefix}${n}${slot.code}`,
+        towerId: t.id,
+        floorNumber: n,
+        slotCode: slot.code,
+        unitTypeId: type.id,
+        status,
+        price: Math.round((type.carpetArea * ratePerSqft) / 10000) * 10000,
+      });
+    }
   }
+  return { id: t.id, name: t.name, elevation, floors };
 }
+const towers = TOWERS.map(buildTower);
 
 export const aravaliCrest: Project = {
   id: 'proj-aravali-crest',
@@ -119,14 +124,7 @@ export const aravaliCrest: Project = {
   reraNo: 'DEMO-RERA-0000 (placeholder)',
   contact: { phone: '+91 00000 00000', whatsapp: '+91 00000 00000' },
   branding: { wordmark: 'Realtors Group', monogram: 'RG', accent: '#c4a374' },
-  towers: [
-    {
-      id: TOWER_ID,
-      name: 'Tower A',
-      elevation,
-      floors,
-    },
-  ],
+  towers,
   floorPlates,
   unitTypes,
   units,

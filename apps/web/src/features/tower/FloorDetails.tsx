@@ -56,7 +56,7 @@ function UnitBars({ s }: { s: Summary }) {
       {s.units.map((u) => (
         <div key={u.id} className="min-w-0" title={`${u.slotCode} · ${u.type.name} · ${STATUS_LABEL[u.status]}`}>
           <div className={`h-[3px] rounded-full transition-colors duration-300 ${STATUS_BG[u.status]}`} />
-          <div className="mt-1.5 truncate text-[10.5px] text-white/50">
+          <div className="mt-1.5 truncate text-[10.5px] text-white/60">
             <span className="text-white/80">{u.slotCode}</span> {u.type.name.replace(' + Study', '+')}
           </div>
         </div>
@@ -89,7 +89,7 @@ export function FloorDetails({ project, tower, onOpen }: { project: Project; tow
   return (
     <>
       {/* Desktop and tablet. Fixed body height, so the card never jumps. */}
-      <aside className="glass pointer-events-auto absolute top-1/2 left-10 z-20 hidden w-[320px] -translate-y-1/2 rounded-[24px] p-6 md:block lg:left-16 xl:left-20">
+      <aside className="glass-strong pointer-events-auto absolute top-1/2 left-10 z-20 hidden w-[320px] -translate-y-1/2 rounded-[24px] p-6 md:block lg:left-16 xl:left-20">
         <p className="text-[10px] font-semibold tracking-[0.26em] text-white/55 uppercase">
           {project.name} · {tower.name}
         </p>
@@ -116,11 +116,11 @@ export function FloorDetails({ project, tower, onOpen }: { project: Project; tow
                 </div>
                 <dl className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-3">
                   <div>
-                    <dt className="text-[10px] tracking-[0.12em] text-white/50 uppercase">Carpet from</dt>
+                    <dt className="text-[10px] tracking-[0.12em] text-white/60 uppercase">Carpet from</dt>
                     <dd className="mt-0.5 text-[14px] font-medium tabular-nums text-white">{formatArea(s.minArea)}</dd>
                   </div>
                   <div>
-                    <dt className="text-[10px] tracking-[0.12em] text-white/50 uppercase">Price from</dt>
+                    <dt className="text-[10px] tracking-[0.12em] text-white/60 uppercase">Price from</dt>
                     <dd className="mt-0.5 text-[14px] font-medium tabular-nums text-white">
                       {s.minPrice !== null ? formatINR(s.minPrice) : '—'}
                     </dd>
@@ -166,7 +166,7 @@ export function FloorDetails({ project, tower, onOpen }: { project: Project; tow
 
       {/* Phones: a bottom sheet with the tapped floor's details. */}
       <div
-        className="glass pointer-events-auto absolute inset-x-2 z-30 rounded-[22px] p-3.5 md:hidden"
+        className="glass-strong pointer-events-auto absolute inset-x-2 z-30 rounded-[22px] p-3.5 md:hidden"
         style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       >
         {s ? (

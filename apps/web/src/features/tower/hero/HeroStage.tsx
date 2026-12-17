@@ -23,6 +23,11 @@ import { useHeroAssets, type HeroManifest, type LayerRect } from './useHeroAsset
 
 export interface HeroHandle {
   zoomTo: (floor: number) => void;
+  /**
+   * Orbit the camera to another tower: the scene swings away, onSwap() is
+   * called at the peak (swap the tower there), then it swings back in.
+   */
+  turn: (dir: 1 | -1, onSwap: () => void) => void;
 }
 
 interface Props {
@@ -38,6 +43,8 @@ interface Props {
   onZoomEnd?: () => void;
   /** Start zoomed into this floor and pull back out (returning from the floor screen). */
   returnFrom?: number;
+  /** Phones: space kept clear above the roof for the header and controls, px. */
+  mobileTop?: number;
 }
 
 // How far each layer reacts: parallax, zoom and intro, relative to the building.
@@ -47,7 +54,10 @@ const DEPTH = {
   fg: { par: 2.1, zoom: 1.85, intro: 1.8 },
 } as const;
 type LayerName = keyof typeof DEPTH;
+/** Sideways travel per layer during a turn, in viewport widths. */
+const ORBIT: Record<LayerName, number> = { sky: 0.06, building: 0.2, fg: 0.55 };
 
+const TURN_S = 1.25;
 const ZOOM_IN_S = 1.55;
 const ZOOM_OUT_S = 1.35;
 const INTRO_S = 2.6;
@@ -69,12 +79,12 @@ interface Layout {
 }
 
 /** Fits the photo to the hero frame (vw × vh is the frame's own size, not the window's). */
-function computeLayout(vw: number, vh: number, roof: number, bWidth: number, bCentre: number): Layout {
+function computeLayout(vw: number, vh: number, roof: number, bWidth: number, bCentre: number, mobileTop: number): Layout {
   const mobile = vw < 768;
   if (mobile) {
     // Phones: the tower sits between the header and the bottom card.
     const bottom = vh - 120;
-    const F = Math.min((bottom - 84) / (1 - roof), (0.9 * vw) / bWidth);
+    const F = Math.min((bottom - mobileTop) / (1 - roof), (0.9 * vw) / bWidth);
     return { vw, vh, F, X0: vw * 0.5 - bCentre * F, Y0: bottom - F, mobile };
   }
   // Tower centred; roof clear of the header, photo bottom just under the viewport bottom.
@@ -124,7 +134,7 @@ const fade = (on: boolean, extra?: CSSProperties): CSSProperties => ({
 });
 
 export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
-  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom },
+  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84 },
   ref,
 ) {
   const el = tower.elevation;
@@ -164,11 +174,13 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     return r ? [clientX - r.left, clientY - r.top] : [clientX, clientY];
   };
   const L = useMemo(
-    () => computeLayout(size.vw, size.vh, frameInfo.roof, frameInfo.width, frameInfo.centre),
-    [size, frameInfo],
+    () => computeLayout(size.vw, size.vh, frameInfo.roof, frameInfo.width, frameInfo.centre, mobileTop),
+    [size, frameInfo, mobileTop],
   );
   const layoutRef = useRef(L);
   layoutRef.current = L;
+  const frameInfoRef = useRef(frameInfo);
+  frameInfoRef.current = frameInfo;
 
   const toScreen = useCallback(
     ([x, y]: Point): Point => [L.X0 + (x / el.width) * L.F, L.Y0 + (y / el.height) * L.F],
@@ -185,8 +197,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     intro: { t0: 0, active: false },
     zoom: null as null | { floor: number; P: Point; Z: number; from: number; to: number; t0: number; dur: number; done?: () => void },
     p: 0,
+    turn: null as null | { t0: number; dur: number; dir: 1 | -1; onSwap?: () => void; done?: () => void },
   });
+  const sweepRef = useRef<HTMLDivElement>(null);
   const [zooming, setZooming] = useState(false);
+  const [turning, setTurning] = useState(false);
   const reduced = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
 
   /** Band of a floor across all faces, photo px. */
@@ -226,7 +241,25 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     },
     [manifest, onHover, onZoomStart, onEnterFloor, startZoom],
   );
-  useImperativeHandle(ref, () => ({ zoomTo }), [zoomTo]);
+  const turn = useCallback(
+    (dir: 1 | -1, onSwap: () => void) => {
+      if (anim.current.zoom || anim.current.turn || !manifest) return;
+      onHover(null);
+      setTurning(true);
+      anim.current.turn = {
+        t0: performance.now(),
+        dur: TURN_S * (reduced ? 0.5 : 1),
+        dir,
+        onSwap,
+        done: () => {
+          anim.current.turn = null;
+          setTurning(false);
+        },
+      };
+    },
+    [manifest, onHover, reduced],
+  );
+  useImperativeHandle(ref, () => ({ zoomTo, turn }), [zoomTo, turn]);
 
   // Intro, or pull back out of the floor we came from.
   const started = useRef(false);
@@ -278,6 +311,34 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       }
       a.p = p;
 
+      // Orbit to another tower: swing out, swap at the peak, swing back in.
+      // o runs 0 → ±1, jumps to ∓1 at the swap, then returns to 0.
+      let o = 0;
+      let sweep = -1;
+      if (a.turn) {
+        const tr = a.turn;
+        const t = Math.min(1, (now - tr.t0) / (tr.dur * 1000));
+        if (t < 0.5) {
+          const u = t * 2;
+          o = tr.dir * u * u * u; // ease-in
+        } else {
+          if (tr.onSwap) {
+            const swap = tr.onSwap;
+            tr.onSwap = undefined;
+            swap();
+          }
+          const u = (t - 0.5) * 2;
+          o = -tr.dir * Math.pow(1 - u, 3); // ease-out
+        }
+        sweep = t;
+        if (t >= 1 && tr.done) {
+          const done = tr.done;
+          tr.done = undefined;
+          done();
+        }
+      }
+      const ao = Math.abs(o);
+
       // Intro settle.
       let q = 0;
       let cover = 0;
@@ -297,13 +358,34 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         const cloud = name === 'sky' && !reduced ? Math.sin(now / 40000) * lay.F * 0.012 : 0;
         const tx = (C[0] - P[0]) * p - a.smoothed[0] * amp * d.par * (1 - p) + cloud;
         const ty = (C[1] - P[1]) * p - a.smoothed[1] * amp * 0.55 * d.par * (1 - p);
+        // Orbit: near layers slide further than far ones; the tower itself turns.
+        const ox = -o * lay.vw * ORBIT[name];
+        let turnT = '';
+        if (name === 'building' && ao > 0) {
+          const bx = lay.X0 + frameInfoRef.current.centre * lay.F;
+          const by = lay.Y0 + lay.F * 0.6;
+          turnT =
+            ` translate(${bx.toFixed(1)}px,${by.toFixed(1)}px) perspective(${(lay.vw * 1.4).toFixed(0)}px)` +
+            ` rotateY(${(-o * 62).toFixed(2)}deg) scale(${(1 - 0.06 * ao).toFixed(4)}) translate(${(-bx).toFixed(1)}px,${(-by).toFixed(1)}px)`;
+        }
         node.style.transform =
-          `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) ` +
+          `translate3d(${(tx + ox).toFixed(2)}px,${ty.toFixed(2)}px,0)${turnT} ` +
           `translate(${P[0]}px,${P[1]}px) scale(${s.toFixed(4)}) translate(${-P[0]}px,${-P[1]}px) ` +
           `translate(${C[0]}px,${C[1]}px) scale(${si.toFixed(4)}) translate(${-C[0]}px,${-C[1]}px)`;
         if (name === 'fg') {
           node.style.opacity = String(1 - smooth(0.08, 0.5, p));
-          node.style.filter = p > 0.01 ? `blur(${(p * 18).toFixed(1)}px)` : '';
+          node.style.filter = p > 0.01 ? `blur(${(p * 18).toFixed(1)}px)` : ao > 0.02 ? `blur(${(ao * 10).toFixed(1)}px)` : '';
+        }
+        if (name === 'building') node.style.opacity = String(1 - smooth(0.45, 0.95, ao));
+      }
+      // A band of light crosses the scene during the turn.
+      if (sweepRef.current) {
+        const sw = sweepRef.current;
+        if (sweep < 0) sw.style.opacity = '0';
+        else {
+          const dir = a.turn?.dir ?? 1;
+          sw.style.opacity = String(Math.sin(Math.PI * sweep) * 0.9);
+          sw.style.transform = `translateX(${((dir > 0 ? 1 - sweep : sweep) * 160 - 80).toFixed(1)}%)`;
         }
       }
       if (dimRef.current) dimRef.current.style.opacity = String(smooth(0, 0.55, p) * 0.6);
@@ -326,7 +408,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     const y = ((clientY - offY - L.Y0) / L.F) * el.height;
     return floorAt(faces, x, y, floorCount);
   };
-  const busy = () => zooming || anim.current.intro.active;
+  const busy = () => zooming || turning || anim.current.intro.active;
 
   const onPointerMove = (e: RPointerEvent) => {
     const [px, py] = local(e.clientX, e.clientY);
@@ -373,6 +455,22 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   const evening = time === 'evening';
   const frameStyle = rectStyle({ file: '', x: 0, y: 0, w: 1, h: 1 }, L);
   const bands = hovered !== null ? floorBands(hovered) : [];
+
+  // A tower with fewer floors than the photo: cut the photo above its roof and add a parapet.
+  const photoTop = Math.max(...faces.map((f) => f.levels[0]));
+  const roofLevel = floorCount < photoTop ? floorCount + 0.32 : null;
+  const levelLine = (f: (typeof faces)[number], level: number) => floorQuad(f, level).slice(0, 2);
+  let buildingClip: string | undefined;
+  if (roofLevel !== null) {
+    const b = manifest.building;
+    const pct = ([x, y]: Point) =>
+      `${(((x / el.width - b.x) / b.w) * 100).toFixed(3)}% ${(((y / el.width - b.y) / b.h) * 100).toFixed(3)}%`;
+    const pts = [...faces].sort((p, q) => p.quad[0][0] - q.quad[0][0]).flatMap((f) => levelLine(f, roofLevel));
+    const first = pct(pts[0]).split(' ')[1];
+    const last = pct(pts[pts.length - 1]).split(' ')[1];
+    buildingClip = `polygon(0% 100%, 0% ${first}, ${pts.map(pct).join(', ')}, 100% ${last}, 100% 100%)`;
+  }
+  const shadeTop = roofLevel ?? floorCount + 1;
   const summary = hovered !== null ? floorSummary(project, tower.id, hovered) : null;
 
   // Card anchor: right end of the floor band, on screen.
@@ -413,8 +511,30 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
 
       {/* ---- Building ---- */}
       <div ref={(n) => void (layerRefs.current.building = n)} className="absolute inset-0 origin-top-left will-change-transform" style={{ isolation: 'isolate' }}>
-        <div style={rectStyle(manifest.building, L)}>
+        <div style={{ ...rectStyle(manifest.building, L), clipPath: buildingClip }}>
           <img src={url(manifest.building.file)} alt={`${project.name} ${tower.name}`} draggable={false} className="size-full" style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }} />
+          {roofLevel !== null && (
+            <svg
+              viewBox={`${manifest.building.x * el.width} ${manifest.building.y * el.width} ${manifest.building.w * el.width} ${manifest.building.h * el.width}`}
+              preserveAspectRatio="none"
+              className="absolute inset-0 size-full"
+              style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }}
+            >
+              {faces.map((f, i) => {
+                const lit = f.facing === 'right';
+                const base = levelLine(f, floorCount + 0.02);
+                const top = levelLine(f, roofLevel);
+                const shadow = levelLine(f, floorCount - 0.06);
+                return (
+                  <g key={i}>
+                    <polygon points={polygonPoints([shadow[0], shadow[1], base[1], base[0]])} fill="rgba(30,32,38,.55)" />
+                    <polygon points={polygonPoints([top[0], top[1], base[1], base[0]])} fill={lit ? '#e9e8e3' : '#c9cac7'} />
+                    <polygon points={polygonPoints([top[0], top[1], levelLine(f, roofLevel - 0.05)[1], levelLine(f, roofLevel - 0.05)[0]])} fill={lit ? '#f7f6f2' : '#dcdcd8'} />
+                  </g>
+                );
+              })}
+            </svg>
+          )}
           {/* Evening: sun from the right, the left faces fall into shade. */}
           <div className="absolute inset-0" style={fade(evening, { ...masked(url(manifest.building.file)), mixBlendMode: 'soft-light', background: 'linear-gradient(to left, rgba(255,150,70,.95), rgba(255,140,110,.45) 55%, rgba(200,120,170,.25))' })} />
           <div className="absolute inset-0" style={fade(evening, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', background: 'linear-gradient(to left, rgba(255,176,96,.32), transparent 45%)' })} />
@@ -432,7 +552,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           {faces
             .filter((f) => f.facing === 'left')
             .map((f, i) => {
-              const top = floorQuad(f, floorCount + 1);
+              const top = floorQuad(f, shadeTop);
               const bottom = floorQuad(f, 0);
               return <polygon key={i} points={polygonPoints([top[0], top[1], bottom[2], bottom[3]])} fill="rgba(120,100,170,.34)" />;
             })}
@@ -489,6 +609,17 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           />
         ))}
       </div>
+
+      {/* Light sweep for the tower turn. */}
+      <div
+        ref={sweepRef}
+        className="pointer-events-none absolute inset-y-0 -left-1/4 w-[150%]"
+        style={{
+          opacity: 0,
+          mixBlendMode: 'screen',
+          background: 'linear-gradient(100deg, transparent 30%, rgba(255,236,205,.0) 38%, rgba(255,236,205,.38) 50%, rgba(255,236,205,0) 62%, transparent 70%)',
+        }}
+      />
 
       {/* ---- Atmosphere: haze, vignette, film grain ---- */}
       <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 55% 45%, transparent 55%, rgba(5,8,18,.55))' }} />

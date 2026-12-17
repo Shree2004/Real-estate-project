@@ -587,7 +587,26 @@ async function bake(log: (s: string) => void) {
     const holeHi = new Float32Array(S * S);
     const bD = morph(building, S, S, 16, true);
     const fD = morph(fgAll, S, S, 1, true);
-    for (let i = 0; i < holeHi.length; i++) holeHi[i] = Math.max(bD[i], fD[i]);
+    // Antenna tips and birds above the roof: dark against the blurred sky. They must
+    // go from the sky plate, or they float in the air over a shorter tower.
+    const specks = new Float32Array(S * S);
+    for (let x = 0; x < S; x++) {
+      let top = -1;
+      for (let y = 0; y < S; y++)
+        if (outline[y * S + x] > 0.5) {
+          top = y;
+          break;
+        }
+      if (top < 0) continue;
+      // Above the roof, and in the sky gaps between the wings just below it.
+      for (let y = Math.max(0, top - 260); y < Math.min(S, top + 500); y++) {
+        const i = y * S + x;
+        if (outline[i] > 0.5) continue;
+        specks[i] = smooth(8, 20, lum(blurPx, i * 4) - lum(px, i * 4));
+      }
+    }
+    const sD = morph(specks, S, S, 8, true);
+    for (let i = 0; i < holeHi.length; i++) holeHi[i] = Math.max(bD[i], fD[i], sD[i]);
     const rgb = new Float32Array(SKY_S * SKY_S * 3);
     const wt = new Float32Array(SKY_S * SKY_S);
     for (let y = 0; y < SKY_S; y++)

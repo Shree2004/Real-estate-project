@@ -1,16 +1,19 @@
 import { useCallback, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { NavBar } from '../../components/NavBar';
 import { useProject } from '../../data/useProject';
 import { useViewer } from '../../store/viewer';
 import { FloorDetails } from './FloorDetails';
 import { FloorRail } from './FloorRail';
 import { HeroStage, type HeroHandle } from './hero/HeroStage';
+import { TowerSwitcher } from './TowerSwitcher';
 
 /** S1 — the tower photograph with floor picking. */
 export function TowerPage() {
   const project = useProject();
-  const tower = project.towers[0];
+  const [params, setParams] = useSearchParams();
+  const index = Math.max(0, project.towers.findIndex((t) => t.id === params.get('tower')));
+  const tower = project.towers[index];
   const navigate = useNavigate();
   const location = useLocation();
   const returnFrom = (location.state as { fromFloor?: number } | null)?.fromFloor;
@@ -19,14 +22,27 @@ export function TowerPage() {
   const time = useViewer((s) => s.timeOfDay);
   const stage = useRef<HeroHandle>(null);
   const [zooming, setZooming] = useState(Boolean(returnFrom));
+  const [turning, setTurning] = useState(false);
+
+  // Orbit to the previous or next tower; the tower swaps at the peak of the turn.
+  const turnTower = useCallback(
+    (dir: 1 | -1) => {
+      if (!stage.current || turning) return;
+      const next = project.towers[(index + dir + project.towers.length) % project.towers.length];
+      setTurning(true);
+      stage.current.turn(dir, () => setParams({ tower: next.id }, { replace: true }));
+      setTimeout(() => setTurning(false), 1300);
+    },
+    [index, project.towers, setParams, turning],
+  );
 
   const openFloor = useCallback((n: number) => stage.current?.zoomTo(n), []);
   const enterFloor = useCallback(
     (n: number) => {
       setHovered(null);
-      navigate(`/floor/${n}`);
+      navigate(`/floor/${n}?tower=${tower.id}`);
     },
-    [navigate, setHovered],
+    [navigate, setHovered, tower.id],
   );
 
   // UI chrome steps aside while the camera flies in or out.
@@ -45,6 +61,7 @@ export function TowerPage() {
         onZoomStart={() => setZooming(true)}
         onZoomEnd={() => setZooming(false)}
         returnFrom={returnFrom}
+        mobileTop={project.towers.length > 1 ? 140 : 84}
       />
 
       {/* Soft shade at the top keeps the header legible over a bright sky. */}
@@ -54,6 +71,13 @@ export function TowerPage() {
         <NavBar project={project} />
         <FloorDetails project={project} tower={tower} onOpen={openFloor} />
         <FloorRail project={project} tower={tower} onOpen={openFloor} />
+        <TowerSwitcher
+          towers={project.towers}
+          index={index}
+          busy={turning}
+          onTurn={turnTower}
+          className="absolute top-[78px] left-1/2 z-20 -translate-x-1/2 lg:top-auto lg:bottom-7"
+        />
 
         <footer className="absolute bottom-2.5 left-6 z-10 hidden text-[9px] tracking-[0.22em] text-white/55 uppercase md:block lg:left-8">
           RERA {project.reraNo} · Photo{' '}
