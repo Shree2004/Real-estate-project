@@ -55,6 +55,8 @@ export interface Tower {
   name: string;
   elevation: TowerElevation;
   floors: Floor[];
+  /** Where it stands on the site plan, in tower widths (x east, y north; 0,0 = site centre). */
+  site?: [number, number];
 }
 
 export interface FloorSlot {
@@ -92,6 +94,18 @@ export interface Unit {
   price: number;
 }
 
+/**
+ * A camera stop on the circle round the estate. The front page orbits from
+ * stop to stop, always the same way round.
+ */
+export interface EstateView {
+  id: string;
+  /** Where the camera stands on the circle, degrees (0 = east, 90 = north). */
+  angle: number;
+  /** The tower the camera looks at from here; its floors are the ones you can pick. */
+  towerId: string;
+}
+
 export interface Project {
   id: string;
   slug: string;
@@ -102,6 +116,8 @@ export interface Project {
   contact: { phone: string; whatsapp: string };
   branding: Branding;
   towers: Tower[];
+  /** Camera angles round the estate, in turning order. Defaults to one per tower. */
+  views?: EstateView[];
   floorPlates: FloorPlate[];
   unitTypes: UnitType[];
   units: Unit[];

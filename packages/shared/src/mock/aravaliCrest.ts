@@ -20,9 +20,10 @@ function mulberry32(seed: number) {
  * Two towers on the same calibrated photo. Tower A has 22 floors, Tower B 16; in each
  * the top two floors are penthouse floors (1 home per wing), the rest typical (4 homes).
  */
-const TOWERS = [
-  { id: 'tower-a', name: 'Tower A', floors: 22, seed: 7, unitPrefix: '' },
-  { id: 'tower-b', name: 'Tower B', floors: 16, seed: 19, unitPrefix: 'B' },
+// Site plan in tower widths: A to the north-west, B to the south-east of the site centre.
+const TOWERS: { id: string; name: string; floors: number; seed: number; unitPrefix: string; site: [number, number] }[] = [
+  { id: 'tower-a', name: 'Tower A', floors: 22, seed: 7, unitPrefix: '', site: [-0.6, 0.45] },
+  { id: 'tower-b', name: 'Tower B', floors: 16, seed: 19, unitPrefix: 'B', site: [0.9, -0.75] },
 ];
 
 /**
@@ -111,7 +112,7 @@ function buildTower(t: (typeof TOWERS)[number]) {
       });
     }
   }
-  return { id: t.id, name: t.name, elevation, floors };
+  return { id: t.id, name: t.name, elevation, floors, site: t.site };
 }
 const towers = TOWERS.map(buildTower);
 
@@ -125,6 +126,11 @@ export const aravaliCrest: Project = {
   contact: { phone: '+91 00000 00000', whatsapp: '+91 00000 00000' },
   branding: { wordmark: 'Realtors Group', monogram: 'RG', accent: '#c4a374' },
   towers,
+  // Camera stops on the circle round the site: west looking at Tower A, south looking at Tower B.
+  views: [
+    { id: 'west', angle: 180, towerId: 'tower-a' },
+    { id: 'south', angle: 265, towerId: 'tower-b' },
+  ],
   floorPlates,
   unitTypes,
   units,

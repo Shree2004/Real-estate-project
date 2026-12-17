@@ -33,7 +33,7 @@ export function FloorPlaceholder() {
         <h1 className="mt-3 font-display text-3xl font-light">Floor plan view</h1>
         <p className="mt-3 text-sm text-mist-300">The interactive floor plan for this floor arrives in Step 2.</p>
         <button
-          onClick={() => navigate(`/?tower=${tower.id}`, { state: Number.isFinite(n) ? { fromFloor: n } : null })}
+          onClick={() => navigate(params.get('view') ? `/?view=${params.get('view')}` : `/?tower=${tower.id}`, { state: Number.isFinite(n) ? { fromFloor: n } : null })}
           className="link-rule mt-8 flex-row-reverse"
         >
           Back to the tower
