@@ -51,11 +51,19 @@ export interface Box {
   h: number;
 }
 
+/** A piece of the building's core: stairs, lifts, shafts, and the lift lobby. */
+export interface CorePart {
+  kind: 'stair' | 'lift' | 'shaft' | 'lobby';
+  label: string;
+  box: Box;
+}
+
 export interface PlateLayout {
-  /** Width and depth of the slab, in feet. */
+  /** Width and depth of the slab's bounding box, in feet. */
   size: [number, number];
-  /** Lifts and main stair, the lift lobby, and the second stair with shafts. */
-  core: { lifts: Box; lobby: Box; services: Box };
+  /** The slab's outline, in feet, when it is not a plain rectangle. */
+  outline?: Pt[];
+  core: CorePart[];
   /** What lies beyond each side of the building. */
   edges: Record<Side, string>;
 }

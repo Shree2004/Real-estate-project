@@ -23,7 +23,9 @@ export function FloorRail({ project, tower, onOpen }: { project: Project; tower:
             onMouseEnter={() => setHovered(f.number)}
             onFocus={() => setHovered(f.number)}
             onClick={() => onOpen(f.number)}
-            className="group flex h-[22px] items-center gap-2 pl-4"
+            className="group flex items-center gap-2 pl-4"
+            // Tall towers: the rail shrinks its steps to fit the screen.
+            style={{ height: `min(22px, calc(74vh / ${floors.length}))` }}
             aria-label={`Floor ${f.number}, ${s.available} of ${s.total} available`}
           >
             <span

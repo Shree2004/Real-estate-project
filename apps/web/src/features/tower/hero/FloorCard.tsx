@@ -28,23 +28,29 @@ export function FloorCard({
   const hi = Math.max(...areas).toLocaleString('en-IN');
   const spec = `${joinList(beds)} BHK  ·  ${lo === hi ? lo : `${lo} – ${hi}`} sq ft`;
   const soldOut = summary.available === 0;
+  // The hairline may run at an angle when the card steps aside (e.g. round the tower arrow).
+  const dx = at[0] - anchor[0];
+  const dy = at[1] - anchor[1];
 
   return (
     <div className="pointer-events-none absolute inset-0">
       {/* Hairline from the floor to the card. */}
       <div
-        className="absolute h-px origin-left animate-[lineIn_.35s_var(--ease-out-soft)] bg-white/80"
-        style={{ left: anchor[0], top: anchor[1], width: at[0] - anchor[0] }}
-      />
+        className="absolute h-px origin-left"
+        style={{ left: anchor[0], top: anchor[1], width: Math.hypot(dx, dy), transform: `rotate(${Math.atan2(dy, dx)}rad)` }}
+      >
+        <div className="size-full origin-left animate-[lineIn_.35s_var(--ease-out-soft)] bg-white/80" />
+      </div>
       <div
         className="absolute size-[7px] -translate-1/2 rounded-full border border-white bg-white/30"
         style={{ left: anchor[0], top: anchor[1] }}
       />
 
+      {/* Counter-scaled (--unlean, set by the stage) so the card keeps its size while the view leans in. */}
+      <div className="absolute origin-top-left" style={{ left: at[0], top: at[1], transform: 'scale(var(--unlean, 1))' }}>
       <div
         key={summary.floorNumber}
-        className="absolute flex -translate-y-1/2 animate-[cardIn_.3s_var(--ease-out-soft)] items-stretch rounded-[14px] bg-[#f7f4ee]/95 py-3.5 pr-5 pl-4 text-[#1d2029] shadow-[0_18px_40px_-14px_rgba(0,0,0,.55)] backdrop-blur-md"
-        style={{ left: at[0], top: at[1] }}
+        className="absolute top-0 left-0 flex -translate-y-1/2 animate-[cardIn_.3s_var(--ease-out-soft)] items-stretch rounded-[14px] bg-[#f7f4ee]/95 py-3.5 pr-5 pl-4 text-[#1d2029] shadow-[0_18px_40px_-14px_rgba(0,0,0,.55)] backdrop-blur-md"
       >
         <div className="flex w-12 flex-col justify-between">
           <span className="text-[10px] font-medium text-[#8a8579]">Floor</span>
@@ -66,6 +72,7 @@ export function FloorCard({
             )}
           </p>
         </div>
+      </div>
       </div>
     </div>
   );

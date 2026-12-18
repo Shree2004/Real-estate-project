@@ -5,6 +5,7 @@ import {
   mirrorLayout,
   windowSides,
   type Box,
+  type CorePart,
   type LayoutRoom,
   type Opening,
   type Project,
@@ -61,14 +62,22 @@ export interface PlanUnit {
   layout: UnitLayout;
 }
 
+export interface PlanCorePart {
+  kind: CorePart['kind'];
+  label: string;
+  rect: Rect;
+}
+
 export interface FloorDrawing {
   width: number;
   height: number;
+  /** The slab's bounding box, and its outline. */
   plate: Rect;
+  slab: Pt[];
   units: PlanUnit[];
-  lifts: Rect;
-  lobby: Rect;
-  services: Rect;
+  /** Stairs, lifts, shafts and the lift lobby; `coreBox` is their extent. */
+  core: PlanCorePart[];
+  coreBox: Rect;
   edges: Record<Side, string>;
 }
 
@@ -109,14 +118,17 @@ function build(project: Project, plateId: string): FloorDrawing {
     };
   });
 
+  const [PW, PH] = pl.size;
+  const core = pl.core.map((c) => ({ kind: c.kind, label: c.label, rect: box(c.box) }));
+  const corePts = pl.core.flatMap((c) => [[c.box.x, c.box.y], [c.box.x + c.box.w, c.box.y + c.box.h]] as Pt[]);
   return {
-    width: pl.size[0] * SCALE + MARGIN[0] * 2,
-    height: pl.size[1] * SCALE + MARGIN[1] * 2,
-    plate: box({ x: 0, y: 0, w: pl.size[0], h: pl.size[1] }),
+    width: PW * SCALE + MARGIN[0] * 2,
+    height: PH * SCALE + MARGIN[1] * 2,
+    plate: box({ x: 0, y: 0, w: PW, h: PH }),
+    slab: (pl.outline ?? [[0, 0], [PW, 0], [PW, PH], [0, PH]]).map((q) => toSheet(q)),
     units,
-    lifts: box(pl.core.lifts),
-    lobby: box(pl.core.lobby),
-    services: box(pl.core.services),
+    core,
+    coreBox: box(bounds(corePts)),
     edges: pl.edges,
   };
 }

@@ -1,8 +1,8 @@
 import type { PlateLayout, SlotPlacement, UnitLayout } from './layout';
 
 export type UnitStatus = 'available' | 'sold' | 'hold';
-/** day ≈ 1 pm, evening ≈ 4–5 pm, night ≈ 8–9 pm. */
-export type TimeOfDay = 'day' | 'evening' | 'night';
+/** day ≈ 11:30 am – 12:30 pm (the default), sunset ≈ 6:30 pm (the render as shot), night ≈ 8–9 pm. */
+export type TimeOfDay = 'day' | 'sunset' | 'night';
 
 export interface Branding {
   /** The realtor or developer group's name, shown as the nav bar wordmark. */
@@ -32,11 +32,20 @@ export interface FacadeFace {
   bays: number;
   /** Which way the face turns, for sun shading. */
   facing: 'left' | 'right';
+  /**
+   * The face keeps its own storey grid (levels count its own storeys), and floors are numbered
+   * by the tower's first face: floor n here is this face's storey at the height of floor n there.
+   * For blocks whose storeys don't quite line up with the main block's.
+   */
+  follows?: boolean;
 }
 
 /** The tower as a calibrated photograph: floors are mapped onto it in 2D. */
 export interface TowerElevation {
-  /** Original photo size in pixels; faces and outline use these pixels. */
+  /**
+   * Photo frame size in pixels; faces and outline use these pixels. Every tower of a
+   * project shares one frame, each drawn centred on the same spot (the page places them).
+   */
   width: number;
   height: number;
   /** Folder with the baked layers (sky, building, foreground, night windows). */
@@ -44,7 +53,8 @@ export interface TowerElevation {
   /** Building silhouette in photo pixels. */
   outline: Point[];
   faces: FacadeFace[];
-  credit: { author: string; source: string; url: string };
+  /** Photo credit; omitted for the developer's own render. */
+  credit?: { author: string; source: string; url: string };
 }
 
 export interface Floor {
@@ -57,8 +67,6 @@ export interface Tower {
   name: string;
   elevation: TowerElevation;
   floors: Floor[];
-  /** Where it stands on the site plan, in tower widths (x east, y north; 0,0 = site centre). */
-  site?: [number, number];
 }
 
 export interface FloorSlot {
@@ -103,14 +111,12 @@ export interface Unit {
 }
 
 /**
- * A camera stop on the circle round the estate. The front page orbits from
- * stop to stop, always the same way round.
+ * A camera stop on the front page. The camera turns a little from stop to stop, forward
+ * along the list and back the same way, so that each stop's tower stands in the middle.
  */
 export interface EstateView {
   id: string;
-  /** Where the camera stands on the circle, degrees (0 = east, 90 = north). */
-  angle: number;
-  /** The tower the camera looks at from here; its floors are the ones you can pick. */
+  /** The tower in the middle at this stop; its floors are the ones you can pick. */
   towerId: string;
 }
 
@@ -124,7 +130,7 @@ export interface Project {
   contact: { phone: string; whatsapp: string };
   branding: Branding;
   towers: Tower[];
-  /** Camera angles round the estate, in turning order. Defaults to one per tower. */
+  /** Camera stops, in turning order. Defaults to one per tower. */
   views?: EstateView[];
   floorPlates: FloorPlate[];
   unitTypes: UnitType[];

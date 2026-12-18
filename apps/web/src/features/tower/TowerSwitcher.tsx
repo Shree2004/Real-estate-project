@@ -2,16 +2,19 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Tower } from '@re/shared';
 
 /**
- * Arrow to the next view round the estate: names the tower that will be in the
- * middle and turns the camera to it.
+ * Arrow to the other view round the estate: names the tower that will be in the
+ * middle and turns the camera to it. It stays on the right; going back, it points left.
  */
 export function TowerArrow({
   to,
+  back = false,
   busy,
   onTurn,
   className = '',
 }: {
   to: Tower | null;
+  /** The turn goes back the way the camera came: the arrow points left. */
+  back?: boolean;
   busy: boolean;
   onTurn: () => void;
   className?: string;
@@ -35,9 +38,20 @@ export function TowerArrow({
             <span className="text-[11px] leading-tight text-white/55">{to.floors.length} floors</span>
           </span>
           <span
-            className={`grid size-10 place-items-center rounded-full bg-brass-400 text-ink-950 transition-transform duration-300 group-hover:translate-x-0.5`}
+            className={`grid size-10 place-items-center rounded-full bg-brass-400 text-ink-950 transition-transform duration-300 ${
+              back ? 'group-hover:-translate-x-0.5' : 'group-hover:translate-x-0.5'
+            }`}
           >
-            <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <svg
+              viewBox="0 0 16 16"
+              className="size-4 transition-transform duration-500"
+              style={{ transform: back ? 'scaleX(-1)' : undefined }}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
               <path d="M3 8h10M9 4l4 4-4 4" />
             </svg>
           </span>

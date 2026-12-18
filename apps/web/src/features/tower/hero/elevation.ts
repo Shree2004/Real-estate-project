@@ -97,15 +97,62 @@ export function photoToFace(f: PreparedFace, x: number, y: number) {
   return { u, level: top + v * (bottom - top) };
 }
 
+/** Height (photo y) of a level, in the middle of a face. */
+function levelY(f: PreparedFace, level: number) {
+  return applyHomography(f.h, 0.5, levelToV(f, level))[1];
+}
+
+/** The tower's floor number (by its first face) at a photo height. */
+function floorAtHeight(faces: PreparedFace[], y: number) {
+  const ref = faces[0];
+  const x = applyHomography(ref.h, 0.5, 0.5)[0];
+  return Math.ceil(photoToFace(ref, x, y).level);
+}
+
+/**
+ * Outlines of floor n, one per face. On a face that follows the first, the band is its own
+ * storey at the height of floor n's middle, so the highlight hugs that block's slabs.
+ */
+export function floorBands(faces: PreparedFace[], n: number): Point[][] {
+  const mid = levelY(faces[0], n - 0.5);
+  const out: Point[][] = [];
+  for (const f of faces) {
+    if (!f.follows) {
+      if (n <= f.levels[0]) out.push(floorQuad(f, n));
+      continue;
+    }
+    const x = applyHomography(f.h, 0.5, 0.5)[0];
+    const j = Math.ceil(photoToFace(f, x, mid).level);
+    if (j >= 1 && j <= f.levels[0]) out.push(floorQuad(f, j));
+  }
+  return out;
+}
+
 /** Floor under a photo point, or null when the point is off the building. */
 export function floorAt(faces: PreparedFace[], x: number, y: number, floorCount: number): number | null {
   for (const f of faces) {
     const { u, level } = photoToFace(f, x, y);
     if (u < 0 || u > 1) continue;
-    if (level <= 0 || level > floorCount) return null;
-    return Math.ceil(level);
+    let n = Math.ceil(level);
+    if (f.follows) {
+      // This block's storey, numbered by the floor at its middle height.
+      if (n < 1 || n > f.levels[0]) return null;
+      n = floorAtHeight(faces, levelY(f, n - 0.5));
+    } else if (level <= 0) return null;
+    return n >= 1 && n <= floorCount ? n : null;
   }
   return null;
+}
+
+/** Is the photo point inside the polygon (even–odd rule)? */
+export function insidePolygon(poly: Point[], x: number, y: number) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 export function polygonPoints(pts: Point[]) {

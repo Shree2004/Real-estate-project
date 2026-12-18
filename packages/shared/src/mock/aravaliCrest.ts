@@ -1,4 +1,4 @@
-import { LAYOUT_2BHK, LAYOUT_3BHK, LAYOUT_4BHK, LAYOUT_PENTHOUSE, PLATE_LAYOUT } from './layouts';
+import { LAYOUT_2BHK, LAYOUT_3BHK, PLATE_LAYOUT } from './layouts';
 import type { Floor, FloorPlate, FloorSlot, Project, TowerElevation, Unit, UnitStatus } from '../types';
 
 /**
@@ -18,82 +18,72 @@ function mulberry32(seed: number) {
 }
 
 /**
- * Two towers on the same calibrated photo. Tower A has 22 floors, Tower B 16; in each
- * the top two floors are penthouse floors (1 home per wing), the rest typical (4 homes).
+ * Two towers from the developer's render. Tower A has 42 floors, Tower B 32, every one the
+ * typical floor from the builder's plan: two 3 BHKs and a 2 BHK round a central core.
+ * The crowns above the top floors are sky lounges, not homes.
  */
-// Site plan in tower widths: the two towers stand side by side, B just a little behind A.
-const TOWERS: { id: string; name: string; floors: number; seed: number; unitPrefix: string; site: [number, number] }[] = [
-  { id: 'tower-a', name: 'Tower A', floors: 22, seed: 7, unitPrefix: '', site: [-0.2, 0.55] },
-  { id: 'tower-b', name: 'Tower B', floors: 16, seed: 19, unitPrefix: 'B', site: [0.2, -0.6] },
+// Site plan in tower widths. B stands beside A, as far from the first camera as A is,
+// so the first view shows both towers exactly as in the render.
+const TOWERS: { id: string; name: string; floors: number; seed: number; unitPrefix: string }[] = [
+  { id: 'tower-a', name: 'Tower A', floors: 42, seed: 7, unitPrefix: '' },
+  { id: 'tower-b', name: 'Tower B', floors: 32, seed: 19, unitPrefix: 'B' },
 ];
 
 /**
- * The hero photo with its floors calibrated: two linked towers, each seen on two faces.
- * Measured on the 5776 px original (see apps/web/src/dev/BakeHero.tsx).
+ * The render with its floors calibrated, in frame px (1122 square; see apps/web/scripts/bake_hero.py).
+ * One face per block of each tower, fitted to that block's own floor slabs. The central block
+ * comes first and numbers the floors; the side blocks follow it. Tower B is moved so it is
+ * centred where Tower A stands; the page pans across to where it is in the render.
  */
-const elevation: TowerElevation = {
-  width: 5776,
-  height: 5776,
-  assets: '/assets/hero',
-  outline: [
-    [1381, 5776],
-    [1381, 1531],
-    [1320, 1531],
-    [1320, 1491],
-    [2528, 843],
-    [3202, 1055],
-    [3202, 1085],
-    [3108, 1090],
-    [3108, 1222],
-    [3115, 1222],
-    [3350, 1103],
-    [3932, 1337],
-    [3932, 1370],
-    [3872, 1372],
-    [3872, 5776],
-  ],
-  faces: [
-    { wing: 0, facing: 'left', bays: 7, levels: [21, 4], quad: [[1381, 1706], [2523, 1067], [2523, 4737], [1381, 4911]] },
-    { wing: 0, facing: 'right', bays: 3, levels: [22, 4], quad: [[2523, 904], [3105, 1074], [3105, 4796], [2523, 4753]] },
-    { wing: 1, facing: 'left', bays: 0, levels: [22, 6], quad: [[3112, 1311], [3350, 1180], [3350, 4413], [3112, 4461]] },
-    { wing: 1, facing: 'right', bays: 4, levels: [22, 6], quad: [[3350, 1180], [3872, 1347], [3872, 4476], [3350, 4413]] },
-  ],
-  credit: {
-    author: 'Galen Crout',
-    source: 'Unsplash',
-    url: 'https://unsplash.com/photos/white-concrete-building-near-green-trees-under-white-clouds-during-daytime-Ps3ydSOH_0M',
+const FRAME = { width: 1122, height: 1122, assets: '/assets/hero' };
+const elevations: Record<string, TowerElevation> = {
+  'tower-a': {
+    ...FRAME,
+    outline: [
+      [249.5, 1122], [249.5, 208], [259.5, 207], [275.5, 196], [291.5, 193], [343.5, 195], [351.5, 185], [363.5, 161],
+      [375.5, 153], [383.5, 142], [503, 170], [507.5, 251], [546.5, 259], [546.5, 1122],
+    ],
+    faces: [
+      { wing: 0, facing: 'right', bays: 0, levels: [42, 0], quad: [[381, 219.1], [505.5, 219.1], [505.5, 912.1], [381, 912.1]] },
+      { wing: 0, facing: 'right', bays: 0, levels: [44, 0], quad: [[249.5, 211.6], [286, 211.6], [286, 919.1], [249.5, 919.1]], follows: true },
+      { wing: 0, facing: 'right', bays: 0, levels: [44, 0], quad: [[286, 218.8], [381, 218.8], [381, 916.8], [286, 916.8]], follows: true },
+      { wing: 0, facing: 'right', bays: 0, levels: [44, 0], quad: [[505.5, 263], [546.5, 263], [546.5, 912.6], [505.5, 912.6]], follows: true },
+    ],
+  },
+  'tower-b': {
+    ...FRAME,
+    outline: [
+      [278.5, 1122], [278.5, 437], [304.5, 417], [316.5, 419], [352.5, 395], [360.5, 386], [364.5, 365], [388.5, 362],
+      [480, 385], [484.5, 441], [517, 446], [517, 1122],
+    ],
+    faces: [
+      { wing: 0, facing: 'right', bays: 0, levels: [32, 0], quad: [[375, 410.1], [482, 410.1], [482, 905.3], [375, 905.3]] },
+      { wing: 0, facing: 'right', bays: 0, levels: [33, 0], quad: [[278.5, 424.4], [375, 424.4], [375, 908.1], [278.5, 908.1]], follows: true },
+      { wing: 0, facing: 'right', bays: 0, levels: [34, 0], quad: [[482, 448.4], [517, 448.4], [517, 905.8], [482, 905.8]], follows: true },
+    ],
   },
 };
 
 const unitTypes = [
-  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 1180, layout: LAYOUT_2BHK },
-  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 1640, layout: LAYOUT_3BHK },
-  { id: 'ut-4bhk', name: '4 BHK + Study', beds: 4, baths: 3, carpetArea: 2250, layout: LAYOUT_4BHK },
-  { id: 'ut-ph', name: 'Penthouse', beds: 4, baths: 5, carpetArea: 3450, layout: LAYOUT_PENTHOUSE },
+  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 1098, layout: LAYOUT_3BHK },
+  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 812, layout: LAYOUT_2BHK },
 ];
 
+// Homes 01 and 03 either side of the core, 02 below it, as numbered on the plan.
 const typicalSlots: FloorSlot[] = [
-  { code: 'A', wing: 0, unitTypeId: 'ut-3bhk', side: 'Park side', facing: 'North-West', place: { x: 0, y: 0 } },
-  { code: 'B', wing: 0, unitTypeId: 'ut-2bhk', side: 'City side', facing: 'North-East', place: { x: 57.5, y: 0, mirrorX: true } },
-  { code: 'C', wing: 1, unitTypeId: 'ut-4bhk', side: 'City side', facing: 'South-East', place: { x: 57.5, y: 30.625, mirrorX: true, mirrorY: true } },
-  { code: 'D', wing: 1, unitTypeId: 'ut-3bhk', side: 'Garden side', facing: 'South-West', place: { x: 0, y: 33.75, mirrorY: true } },
-];
-const penthouseSlots: FloorSlot[] = [
-  { code: 'P1', wing: 0, unitTypeId: 'ut-ph', side: 'Park side', facing: 'West', place: { x: 0, y: 0 } },
-  { code: 'P2', wing: 1, unitTypeId: 'ut-ph', side: 'City side', facing: 'East', place: { x: 57.5, y: 0, mirrorX: true } },
+  { code: '01', wing: 0, unitTypeId: 'ut-3bhk', side: 'Ridge side', facing: 'West', place: { x: 0, y: 0 } },
+  { code: '02', wing: 0, unitTypeId: 'ut-2bhk', side: 'Garden side', facing: 'South', place: { x: 34.75, y: 33.5 } },
+  { code: '03', wing: 0, unitTypeId: 'ut-3bhk', side: 'City side', facing: 'East', place: { x: 68, y: 0, mirrorX: true } },
 ];
 
-const floorPlates: FloorPlate[] = [
-  { id: 'fp-typical', name: 'Typical floor', slots: typicalSlots, layout: PLATE_LAYOUT },
-  { id: 'fp-penthouse', name: 'Penthouse floor', slots: penthouseSlots, layout: PLATE_LAYOUT },
-];
+const floorPlates: FloorPlate[] = [{ id: 'fp-typical', name: 'Typical floor', slots: typicalSlots, layout: PLATE_LAYOUT }];
 const units: Unit[] = [];
 
 function buildTower(t: (typeof TOWERS)[number]) {
   const rand = mulberry32(t.seed);
   const floors: Floor[] = [];
   for (let n = 1; n <= t.floors; n++) {
-    const plate = floorPlates[n > t.floors - 2 ? 1 : 0];
+    const plate = floorPlates[0];
     floors.push({ number: n, floorPlateId: plate.id });
     for (const slot of plate.slots) {
       const type = unitTypes.find((u) => u.id === slot.unitTypeId)!;
@@ -113,7 +103,7 @@ function buildTower(t: (typeof TOWERS)[number]) {
       });
     }
   }
-  return { id: t.id, name: t.name, elevation, floors, site: t.site };
+  return { id: t.id, name: t.name, elevation: elevations[t.id], floors };
 }
 const towers = TOWERS.map(buildTower);
 
@@ -127,10 +117,10 @@ export const aravaliCrest: Project = {
   contact: { phone: '+91 00000 00000', whatsapp: '+91 00000 00000' },
   branding: { wordmark: 'Realtors Group', monogram: 'RG', accent: '#c4a374' },
   towers,
-  // Camera stops on the circle round the site: west looking at Tower A, south looking at Tower B.
+  // Camera stops: looking at Tower A, then turned a little to the right to Tower B.
   views: [
-    { id: 'west', angle: 180, towerId: 'tower-a' },
-    { id: 'south', angle: 240, towerId: 'tower-b' },
+    { id: 'tower-a', towerId: 'tower-a' },
+    { id: 'tower-b', towerId: 'tower-b' },
   ],
   floorPlates,
   unitTypes,

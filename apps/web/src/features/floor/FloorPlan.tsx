@@ -86,55 +86,76 @@ function Openings({ u, fill }: { u: PlanUnit; fill: string }) {
   );
 }
 
-/** Lifts, stairs, lobby and services, drawn as lines. */
+/** Stairs, lifts, shafts and the lift lobby, drawn as lines, each with its name. */
 function Core({ drawing, compact }: { drawing: FloorDrawing; compact: boolean }) {
-  const { lifts: L, lobby: B, services: S } = drawing;
   const line = { stroke: WALL, strokeOpacity: 0.55, strokeWidth: 1 };
-  const lift = (x: number, y: number) => (
-    <g key={x}>
-      <rect x={x} y={y} width={44} height={44} fill="none" {...line} />
-      <path d={`M ${x} ${y} L ${x + 44} ${y + 44} M ${x + 44} ${y} L ${x} ${y + 44}`} {...line} strokeOpacity={0.35} />
-    </g>
-  );
-  const stair = (r: Rect, key: string) => {
-    const n = Math.floor(r.h / 10);
-    return (
-      <g key={key}>
-        <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="none" {...line} />
-        {Array.from({ length: n - 1 }, (_, i) => (
-          <line key={i} x1={r.x} x2={r.x + r.w} y1={r.y + (i + 1) * 10} y2={r.y + (i + 1) * 10} {...line} strokeOpacity={0.3} />
-        ))}
-        <line x1={r.x + r.w / 2} x2={r.x + r.w / 2} y1={r.y} y2={r.y + r.h} {...line} strokeWidth={T_ROOM} strokeOpacity={0.7} />
-      </g>
-    );
-  };
-  const label = (r: Rect, t: string) =>
+  const inset = (r: Rect, d: number): Rect => ({ x: r.x + d, y: r.y + d, w: r.w - 2 * d, h: r.h - 2 * d });
+  const label = (r: Rect, t: string, dy = 0) =>
     !compact && (
-      <text x={r.x + r.w / 2} y={r.y + r.h / 2 + 3} textAnchor="middle" fontSize={7.5} letterSpacing={1.6} fontWeight={600} fill={INK}>
-        {t}
+      <text x={r.x + r.w / 2} y={r.y + r.h / 2 + 3 + dy} textAnchor="middle" fontSize={r.w < 70 ? 6 : 7.5} letterSpacing={1.2} fontWeight={600} fill={INK}>
+        {t.toUpperCase()}
       </text>
     );
   return (
     <g>
-      <R box={L} fill={CORE} />
-      {lift(L.x + 12, L.y + 14)}
-      {lift(L.x + L.w - 56, L.y + 14)}
-      {stair({ x: L.x + 12, y: L.y + 76, w: L.w - 24, h: L.h - 88 }, 's1')}
-      <R box={B} fill={LOBBY} />
-      {label(B, 'LIFT LOBBY')}
-      <R box={S} fill={CORE} />
-      {stair({ x: S.x + 12, y: S.y + 12, w: S.w - 24, h: 100 }, 's2')}
-      <g>
-        <rect x={S.x + 12} y={S.y + 124} width={S.w - 24} height={S.h - 136} fill="none" {...line} />
-        <clipPath id="fp-svc">
-          <rect x={S.x + 12} y={S.y + 124} width={S.w - 24} height={S.h - 136} />
-        </clipPath>
-        <g clipPath="url(#fp-svc)">
-          {Array.from({ length: 30 }, (_, i) => (
-            <line key={i} x1={S.x + i * 9} y1={S.y + 124} x2={S.x + i * 9 - 120} y2={S.y + 244} {...line} strokeOpacity={0.18} />
-          ))}
-        </g>
-      </g>
+      <R box={drawing.coreBox} fill={CORE} />
+      {drawing.core.map((c, i) => {
+        const r = c.rect;
+        if (c.kind === 'lobby')
+          return (
+            <g key={i}>
+              <R box={r} fill={LOBBY} />
+              {label(r, c.label)}
+            </g>
+          );
+        if (c.kind === 'lift') {
+          const b = inset(r, 5);
+          return (
+            <g key={i}>
+              <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" {...line} />
+              <path d={`M ${b.x} ${b.y} L ${b.x + b.w} ${b.y + b.h} M ${b.x + b.w} ${b.y} L ${b.x} ${b.y + b.h}`} {...line} strokeOpacity={0.25} />
+              {label(b, c.label)}
+            </g>
+          );
+        }
+        if (c.kind === 'stair') {
+          // Two flights side by side, treads across, a landing at the top.
+          const b = inset(r, 5);
+          const land = 14;
+          const n = Math.floor((b.h - land) / 8);
+          return (
+            <g key={i}>
+              <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" {...line} />
+              {Array.from({ length: n }, (_, k) => (
+                <line key={k} x1={b.x} x2={b.x + b.w} y1={b.y + land + k * 8} y2={b.y + land + k * 8} {...line} strokeOpacity={0.3} />
+              ))}
+              <line x1={b.x + b.w / 2} x2={b.x + b.w / 2} y1={b.y + land} y2={b.y + b.h} {...line} strokeWidth={T_ROOM} strokeOpacity={0.7} />
+              {!compact && (
+                <text x={b.x + b.w / 2} y={b.y + 10} textAnchor="middle" fontSize={5.6} letterSpacing={0.8} fontWeight={600} fill={INK}>
+                  {c.label.toUpperCase()}
+                </text>
+              )}
+            </g>
+          );
+        }
+        // Shaft (fire exit): hatched.
+        const b = inset(r, 5);
+        const id = `fp-shaft-${i}`;
+        return (
+          <g key={i}>
+            <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" {...line} />
+            <clipPath id={id}>
+              <rect x={b.x} y={b.y} width={b.w} height={b.h} />
+            </clipPath>
+            <g clipPath={`url(#${id})`}>
+              {Array.from({ length: Math.ceil((b.w + b.h) / 9) }, (_, k) => (
+                <line key={k} x1={b.x + k * 9} y1={b.y} x2={b.x + k * 9 - b.h} y2={b.y + b.h} {...line} strokeOpacity={0.15} />
+              ))}
+            </g>
+            {label(b, c.label)}
+          </g>
+        );
+      })}
     </g>
   );
 }
@@ -152,7 +173,7 @@ export const PlanArt = memo(function PlanArt({
 }) {
   const { width: W, height: H, plate: P, edges, units } = drawing;
   const fillOf = (u: PlanUnit) => FILL[status[u.code] ?? 'sold'];
-  const coreRect: Rect = { x: drawing.lifts.x, y: drawing.lifts.y, w: drawing.lifts.w, h: drawing.lifts.h + drawing.lobby.h + drawing.services.h };
+  const slab = pathOf(drawing.slab);
   const edge = (side: Side) => {
     const t = edges[side].toUpperCase();
     const c = { fontSize: compact ? 20 : 11, letterSpacing: 3.4, fontWeight: 600, fill: 'rgba(226,232,244,.42)', textAnchor: 'middle' as const };
@@ -192,8 +213,8 @@ export const PlanArt = memo(function PlanArt({
       )}
 
       {/* The slab, lifted off the ground by a soft shadow. */}
-      <rect x={P.x + 10} y={P.y + 24} width={P.w} height={P.h} fill="#000" opacity={0.5} filter="url(#fp-slab-shadow)" />
-      <R box={P} fill={SLAB} />
+      <path d={slab} transform="translate(10 24)" fill="#000" opacity={0.5} filter="url(#fp-slab-shadow)" />
+      <path d={slab} fill={SLAB} />
 
       {/* Balconies outside, then each home in its colour. */}
       {units.flatMap((u) => u.outdoor.map((b, i) => <path key={`${u.code}${i}`} d={pathOf(b.poly)} fill={BALCONY} stroke={RAIL} strokeWidth={1.4} />))}
@@ -208,15 +229,19 @@ export const PlanArt = memo(function PlanArt({
         {units.map((u) => (
           <R key={u.code} box={u.rect} strokeWidth={T_UNIT} />
         ))}
-        <R box={coreRect} strokeWidth={T_UNIT} />
-        <R box={drawing.lobby} strokeWidth={T_ROOM} />
-        <R box={P} strokeWidth={T_OUTER} />
+        <R box={drawing.coreBox} strokeWidth={T_UNIT} />
+        {drawing.core
+          .filter((c) => c.kind === 'lobby')
+          .map((c, i) => (
+            <R key={i} box={c.rect} strokeWidth={T_ROOM} />
+          ))}
+        <path d={slab} strokeWidth={T_OUTER} />
       </g>
       {units.map((u) => (
         <Openings key={u.code} u={u} fill={fillOf(u)} />
       ))}
 
-      <R box={P} fill="url(#fp-light)" pointerEvents="none" />
+      <path d={slab} fill="url(#fp-light)" pointerEvents="none" />
 
       {/* Room names, where they fit; the home's own name takes its living room. */}
       {!compact &&

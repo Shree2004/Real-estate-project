@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { floorSummary, formatArea, formatINR, type Project, type Tower, type UnitStatus } from '@re/shared';
 import { useViewer } from '../../store/viewer';
@@ -19,21 +19,23 @@ const fadeSwap = {
 };
 
 /**
- * The floor to show. A floor shows at once; going back to "no floor" waits a
- * moment, so sweeping the pointer across gaps between floors doesn't flicker.
+ * The floor to show: the hovered one, else the last one hovered, so its details stay in the
+ * card after the pointer moves off the building. A click off the building, or turning to
+ * another tower, brings back the tower's own summary.
  */
-function useShownFloor() {
+function useShownFloor(towerId: string) {
   const hovered = useViewer((s) => s.hoveredFloor);
-  const [shown, setShown] = useState(hovered);
+  const last = useViewer((s) => s.detailsFloor);
+  const clear = useViewer((s) => s.clearDetails);
+  const first = useRef(true);
   useEffect(() => {
-    if (hovered !== null) {
-      setShown(hovered);
+    if (first.current) {
+      first.current = false;
       return;
     }
-    const t = setTimeout(() => setShown(null), 320);
-    return () => clearTimeout(t);
-  }, [hovered]);
-  return hovered ?? shown;
+    clear();
+  }, [towerId, clear]);
+  return hovered ?? last;
 }
 
 type Summary = NonNullable<ReturnType<typeof floorSummary>>;
@@ -52,7 +54,7 @@ function Availability({ s }: { s: Summary }) {
 
 function UnitBars({ s }: { s: Summary }) {
   return (
-    <div className="grid grid-cols-4 gap-1.5">
+    <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${s.units.length}, minmax(0, 1fr))` }}>
       {s.units.map((u) => (
         <div key={u.id} className="min-w-0" title={`${u.slotCode} · ${u.type.name} · ${STATUS_LABEL[u.status]}`}>
           <div className={`h-[3px] rounded-full transition-colors duration-300 ${STATUS_BG[u.status]}`} />
@@ -80,7 +82,7 @@ function FloorNumber({ n, className }: { n: number; className: string }) {
 
 /** Left glass card: intro, then the hovered floor's homes. */
 export function FloorDetails({ project, tower, onOpen }: { project: Project; tower: Tower; onOpen: (n: number) => void }) {
-  const floor = useShownFloor();
+  const floor = useShownFloor(tower.id);
   const s = floor !== null ? floorSummary(project, tower.id, floor) : null;
   const towerUnits = project.units.filter((u) => u.towerId === tower.id);
   const open = towerUnits.filter((u) => u.status === 'available');

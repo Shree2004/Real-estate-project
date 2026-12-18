@@ -2,6 +2,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -11,21 +12,22 @@ import {
   type PointerEvent as RPointerEvent,
 } from 'react';
 import { floorSummary, type EstateView, type Point, type Project, type TimeOfDay, type Tower } from '@re/shared';
-import { floorAt, floorQuad, polygonPoints, prepareFaces } from './elevation';
+import { floorAt, floorBands as bandsOf, floorQuad, insidePolygon, polygonPoints, prepareFaces, type PreparedFace } from './elevation';
 import { FloorCard } from './FloorCard';
 import { useHeroAssets, type HeroManifest, type LayerRect } from './useHeroAssets';
 
 /**
- * The front page: a real photograph split into depth layers (sky, building,
- * foreground) that move with parallax, are graded for the time of day, and
- * let you pick a floor. Clicking a floor flies the camera into it.
+ * The front page: the developer's render split into depth layers (sky, towers,
+ * foreground) that move with parallax, are shown at day, sunset or night, and
+ * let you pick a floor. Hovering a floor leans in a little; clicking flies the camera into it.
  */
 
 export interface HeroHandle {
   zoomTo: (floor: number) => void;
   /**
-   * Turn the camera round the estate to another view (always forward).
-   * onSwap() runs when the move ends; make that view the active one there.
+   * Turn the camera round the estate to another view, the short way round (so going
+   * back retraces the way you came). onSwap() runs when the move ends; make that view
+   * the active one there.
    */
   turn: (toView: number, onSwap: () => void) => void;
 }
@@ -50,6 +52,8 @@ interface Props {
   viewIndex: number;
   /** Another tower of the estate was clicked. */
   onTowerClick?: () => void;
+  /** A click on neither a floor nor another tower. */
+  onEmptyClick?: () => void;
 }
 
 // How far each layer reacts: parallax, zoom and intro, relative to the building.
@@ -58,61 +62,19 @@ const DEPTH = {
   building: { par: 1, zoom: 1, intro: 1 },
   fg: { par: 2.1, zoom: 1.85, intro: 1.8 },
 } as const;
+/**
+ * How far the view leans in on a hovered floor (the floors are small on a 40-storey tower).
+ * Every layer leans the same, so the trees never slide off the ground behind them.
+ */
+const HOVER_ZOOM = 1.22;
 type LayerName = keyof typeof DEPTH;
 /**
- * The estate as a small 3D world seen by a camera that orbits it, like walking
- * round the site: towers stand on the site plan, belts of trees on a ring round
- * them, and every piece is an upright cut-out facing the camera (2.5D). Moving
- * the camera moves everything: near trees sweep past, towers turn about each
- * other, the sky pans. Units: tower widths; plan axes x east, y north.
+ * Going between towers turns the camera a little on the spot: the view pans across the render
+ * until the next tower stands in the middle. While it moves, the trees slide a touch further and
+ * the sky a touch less, for depth; at rest everything is exactly the render.
  */
-const ORBIT = {
-  /** Camera circle round the site centre. */
-  radius: 4.5,
-  /** Trees in front of each tower stand this share of the way from camera to tower. */
-  treeShare: 0.62,
-  /** More belts of trees all round the site, every `ringStep` degrees, so no tower base shows mid-orbit. */
-  ring: 2.7,
-  ringStep: 30,
-  /** Horizon above a tower's base, share of the frame: far things sit a little higher. */
-  eye: 0.07,
-  /** Seconds for a quarter of the circle. */
-  quarterS: 1.9,
-};
-
-type V2 = [number, number];
-const sub = (a: V2, b: V2): V2 => [a[0] - b[0], a[1] - b[1]];
-const dot = (a: V2, b: V2) => a[0] * b[0] + a[1] * b[1];
-const len = (a: V2) => Math.hypot(a[0], a[1]);
-const rad = (d: number) => (d * Math.PI) / 180;
-const onCircle = (deg: number, r = ORBIT.radius): V2 => [r * Math.cos(rad(deg)), r * Math.sin(rad(deg))];
-const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
-
-interface Cam {
-  pos: V2;
-  fwd: V2;
-  right: V2;
-  /** Scale reference: the distance at which one tower width is drawn at its photo size. */
-  ref: number;
-}
-function camera(pos: V2, target: V2, ref?: number): Cam {
-  const d = sub(target, pos);
-  const l = len(d);
-  const fwd: V2 = [d[0] / l, d[1] / l];
-  return { pos, fwd, right: [fwd[1], -fwd[0]], ref: ref ?? l };
-}
-
-/**
- * Where an upright cut-out standing at P goes on screen. It is drawn natively as
- * seen from its home camera (homeRef) at distance d0; returns its sideways move
- * in tower widths, its scale, and its depth.
- */
-function viewOf(cam: Cam, P: V2, homeRef: number, d0: number) {
-  const r = sub(P, cam.pos);
-  const z = Math.max(dot(r, cam.fwd), 0.05);
-  return { x: (dot(r, cam.right) / z) * cam.ref, s: (cam.ref * d0) / (z * homeRef), z };
-}
-const HAZE: Record<TimeOfDay, string> = { day: '#d3deea', evening: '#e9c4b6', night: '#1c2546' };
+const TURN_S = 1.35;
+const TURN_DEPTH = { sky: -0.05, fg: 0.06 };
 
 const ZOOM_IN_S = 1.55;
 const ZOOM_OUT_S = 1.35;
@@ -152,9 +114,12 @@ function computeLayout(
     const F = Math.min((bottom - mobileTop) / (1 - roof), ((multi ? 0.68 : 0.9) * vw) / bWidth);
     return { vw, vh, F, X0: vw * (multi ? 0.38 : 0.5) - bCentre * F, Y0: bottom - F, mobile };
   }
-  // Tower centred; roof clear of the header, photo bottom just under the viewport bottom.
-  const F = Math.min((vh * 0.88) / (1 - roof), (0.56 * vw) / bWidth);
-  return { vw, vh, F, X0: vw * (multi ? 0.46 : 0.5) - bCentre * F, Y0: vh - F + 14, mobile };
+  // Towers close: roof just under the header, and the bottom edge just past the road, so the
+  // trees in front take a thin strip and the towers fill the height.
+  const top = 92;
+  const ground = 0.88;
+  const F = Math.min((vh - top) / (ground - roof), (0.62 * vw) / bWidth);
+  return { vw, vh, F, X0: vw * (multi ? 0.46 : 0.5) - bCentre * F, Y0: vh - ground * F, mobile };
 }
 
 const rectStyle = (r: LayerRect, L: Layout): CSSProperties => ({
@@ -173,17 +138,18 @@ const masked = (url: string): CSSProperties => ({
   maskSize: '100% 100%',
 });
 
-// CSS grades per time of day. Filter lists keep the same functions so they animate.
+// CSS grades. Day and sunset are baked layers as they are (day is graded from the render in the
+// bake); night darkens the sunset layers. Filter lists keep the same functions so they animate.
 const GRADE: Record<TimeOfDay, Record<LayerName, string>> = {
   day: {
-    sky: 'brightness(1.1) saturate(1.45) contrast(1.04) sepia(0) hue-rotate(-4deg)',
-    building: 'brightness(1.07) saturate(1.18) contrast(1.04) sepia(0.06) hue-rotate(0deg)',
-    fg: 'brightness(1.04) saturate(1.28) contrast(1.03) sepia(0.04) hue-rotate(0deg)',
+    sky: 'brightness(1) saturate(1) contrast(1) sepia(0) hue-rotate(0deg)',
+    building: 'brightness(1) saturate(1) contrast(1) sepia(0) hue-rotate(0deg)',
+    fg: 'brightness(1) saturate(1) contrast(1) sepia(0) hue-rotate(0deg)',
   },
-  evening: {
-    sky: 'brightness(1.08) saturate(1.3) contrast(1.14) sepia(0.12) hue-rotate(-6deg)',
-    building: 'brightness(1.04) saturate(1.3) contrast(1.06) sepia(0.2) hue-rotate(-8deg)',
-    fg: 'brightness(0.84) saturate(1.3) contrast(1.05) sepia(0.18) hue-rotate(-8deg)',
+  sunset: {
+    sky: 'brightness(1) saturate(1.04) contrast(1.02) sepia(0) hue-rotate(0deg)',
+    building: 'brightness(1) saturate(1.03) contrast(1.02) sepia(0) hue-rotate(0deg)',
+    fg: 'brightness(1) saturate(1.03) contrast(1.02) sepia(0) hue-rotate(0deg)',
   },
   night: {
     sky: 'brightness(0.62) saturate(1) contrast(1.15) sepia(0) hue-rotate(0deg)',
@@ -199,22 +165,41 @@ const fade = (on: boolean, extra?: CSSProperties): CSSProperties => ({
 });
 
 export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
-  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, views, viewIndex, onTowerClick },
+  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, views, viewIndex, onTowerClick, onEmptyClick },
   ref,
 ) {
   const el = tower.elevation;
   const { manifest } = useHeroAssets(el.assets);
-  const faces = useMemo(() => prepareFaces(el), [el]);
+  /** Floor faces of every tower; each tower is drawn centred on the same spot of the frame. */
+  const facesOf = useMemo(
+    () => Object.fromEntries(project.towers.map((t) => [t.id, prepareFaces(t.elevation)])) as Record<string, PreparedFace[]>,
+    [project.towers],
+  );
+  const faces = facesOf[tower.id];
   const floorCount = tower.floors.length;
 
-  // Building extent in photo fractions, for framing.
+  // Extent of the first tower in photo fractions, for framing. Every view frames the same way,
+  // so nothing jumps when the camera arrives at another tower.
+  const refEl = project.towers[0].elevation;
   const frameInfo = useMemo(() => {
-    const xs = el.outline.map((p) => p[0]);
-    const ys = el.outline.map((p) => p[1]);
+    const xs = refEl.outline.map((p) => p[0]);
+    const ys = refEl.outline.map((p) => p[1]);
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs);
-    return { roof: Math.min(...ys) / el.height, width: (maxX - minX) / el.width, centre: (minX + maxX) / 2 / el.width };
-  }, [el]);
+    return { roof: Math.min(...ys) / refEl.height, width: (maxX - minX) / refEl.width, centre: (minX + maxX) / 2 / refEl.width };
+  }, [refEl]);
+  /** Each tower's own extent, frame px, for clicking a tower in the background. */
+  const boundsOf = useMemo(
+    () =>
+      Object.fromEntries(
+        project.towers.map((t) => {
+          const xs = t.elevation.outline.map((p) => p[0]);
+          const ys = t.elevation.outline.map((p) => p[1]);
+          return [t.id, { x0: Math.min(...xs), x1: Math.max(...xs), top: Math.min(...ys) }];
+        }),
+      ),
+    [project.towers],
+  );
 
   // The stage fills its parent (the rounded frame); measure that, not the window.
   const [size, setSize] = useState(() => ({ vw: window.innerWidth, vh: window.innerHeight }));
@@ -244,8 +229,6 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   );
   const layoutRef = useRef(L);
   layoutRef.current = L;
-  const frameInfoRef = useRef(frameInfo);
-  frameInfoRef.current = frameInfo;
 
   const toScreen = useCallback(
     ([x, y]: Point): Point => [L.X0 + (x / el.width) * L.F, L.Y0 + (y / el.height) * L.F],
@@ -264,51 +247,33 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     intro: { t0: 0, active: false },
     zoom: null as null | { floor: number; P: Point; Z: number; from: number; to: number; t0: number; dur: number; done?: () => void },
     p: 0,
-    turn: null as null | { t0: number; dur: number; from: number; to: number; sweep: number; onSwap?: () => void },
+    turn: null as null | { t0: number; dur: number; from: number; to: number; onSwap?: () => void },
+    /** Lean-in on the hovered floor: scale and its origin (stage px). */
+    hover: { s: 1, O: [0, 0] as Point },
+    /** Whether the layers are currently promoted for movement (will-change). */
+    composited: false,
   });
+  /** Centre of the hovered floor on the stage, or null; the animation loop leans in on it. */
+  const hoverAt = useRef<Point | null>(null);
   const viewIdxRef = useRef(viewIndex);
   viewIdxRef.current = viewIndex;
 
-  // ---------- the estate in 3D ----------
   const towers = project.towers;
-  const siteOf = useCallback(
-    (id: string): V2 => project.towers.find((t) => t.id === id)?.site ?? [0, 0],
-    [project.towers],
-  );
-  /** Camera at each stop, looking at its tower. */
-  const stopCams = useMemo(() => views.map((v) => camera(onCircle(v.angle), siteOf(v.towerId))), [views, siteOf]);
-  /** Tree belts: one in front of each stop's tower (as in the photo, so they hide its base), more round the ring. */
-  const belts = useMemo(() => {
-    const own = views.map((v, i) => {
-      const cam = stopCams[i];
-      const d0 = cam.ref * ORBIT.treeShare;
-      return { id: `own-${v.id}`, P: [cam.pos[0] + cam.fwd[0] * d0, cam.pos[1] + cam.fwd[1] * d0] as V2, homeRef: cam.ref, d0, mirror: false };
-    });
-    const angles = Array.from({ length: 360 / ORBIT.ringStep }, (_, i) => i * ORBIT.ringStep).filter((a) =>
-      views.every((v) => Math.abs(((a - v.angle + 540) % 360) - 180) > ORBIT.ringStep * 0.7),
-    );
-    const ring = angles.map((a, i) => {
-      const cam = camera(onCircle(a), [0, 0]);
-      const d0 = ORBIT.radius - ORBIT.ring;
-      return { id: `ring-${a}`, P: onCircle(a, ORBIT.ring), homeRef: cam.ref, d0, mirror: i % 2 === 0 };
-    });
-    return [...own, ...ring];
-  }, [views, stopCams]);
-  const estateRef = useRef({ stopCams, belts, siteOf, views });
-  estateRef.current = { stopCams, belts, siteOf, views };
-  const beltRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const skyTileRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const groundRef = useRef<HTMLDivElement>(null);
+  /** How far the view is panned at each stop: its tower's place in the render, frame units. */
+  const panOf = useCallback((i: number) => manifest?.towers[views[i]?.towerId]?.offset ?? 0, [manifest, views]);
+  const panRef = useRef(panOf);
+  panRef.current = panOf;
+  const skyRef = useRef<HTMLDivElement>(null);
+  const fgSetRef = useRef<HTMLDivElement>(null);
 
   // One copy of the building per tower, each standing in its own place on the plot.
   const instRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const hazeRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [zooming, setZooming] = useState(false);
   const [turning, setTurning] = useState(false);
   const reduced = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
 
   /** Band of a floor across all faces, photo px. */
-  const floorBands = useCallback((n: number) => faces.map((f) => floorQuad(f, n)), [faces]);
+  const floorBands = useCallback((n: number) => bandsOf(faces, n), [faces]);
 
   const zoomTarget = useCallback(
     (n: number) => {
@@ -349,12 +314,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       if (anim.current.zoom || anim.current.turn || !manifest || to === viewIndex) return;
       onHover(null);
       setTurning(true);
-      // Always the same way round the circle (counter-clockwise on the site plan).
-      const sweep = (((views[to].angle - views[viewIndex].angle) % 360) + 360) % 360 || 360;
-      const dur = ORBIT.quarterS * Math.sqrt(sweep / 90) * (reduced ? 0.5 : 1);
-      anim.current.turn = { t0: performance.now(), dur, from: viewIndex, to, sweep, onSwap };
+      // Going back retraces the same pan.
+      const dur = TURN_S * (reduced ? 0.5 : 1);
+      anim.current.turn = { t0: performance.now(), dur, from: viewIndex, to, onSwap };
     },
-    [manifest, onHover, reduced, viewIndex, views],
+    [manifest, onHover, reduced, viewIndex],
   );
   useImperativeHandle(ref, () => ({ zoomTo, turn }), [zoomTo, turn]);
 
@@ -408,25 +372,19 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       }
       a.p = p;
 
-      // Orbit: the camera walks round the circle from one stop to the next, turning
-      // its eye from one tower to the other. It holds the last pose until the page
-      // has made the new view active.
-      const E = estateRef.current;
+      // Pan between towers. It holds the last pose until the page has made the new view active.
       let tt = -1;
-      let cam = E.stopCams[viewIdxRef.current];
-      let phi = rad(E.views[viewIdxRef.current].angle);
+      let pan = panRef.current(viewIdxRef.current);
+      let swing = 0;
       if (a.turn) {
         const tr = a.turn;
         const t = Math.min(1, (now - tr.t0) / (tr.dur * 1000));
         tt = t;
         const e = t * t * t * (t * (6 * t - 15) + 10);
-        const from = E.stopCams[tr.from];
-        const to = E.stopCams[tr.to];
-        const deg = E.views[tr.from].angle + tr.sweep * e;
-        phi = rad(deg);
-        const look: V2 = [from.pos[0] + from.fwd[0] * from.ref, from.pos[1] + from.fwd[1] * from.ref];
-        const lookTo: V2 = [to.pos[0] + to.fwd[0] * to.ref, to.pos[1] + to.fwd[1] * to.ref];
-        cam = camera(onCircle(deg), [look[0] + (lookTo[0] - look[0]) * e, look[1] + (lookTo[1] - look[1]) * e], from.ref + (to.ref - from.ref) * e);
+        const p0 = panRef.current(tr.from);
+        const p1 = panRef.current(tr.to);
+        pan = p0 + (p1 - p0) * e;
+        swing = Math.sin(Math.PI * t) * (p1 - p0);
         if (t >= 1) {
           if (tr.onSwap) {
             const swap = tr.onSwap;
@@ -440,56 +398,12 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           }
         }
       }
-      const moving = tt >= 0 ? Math.sin(Math.PI * tt) : 0;
-      const fi = frameInfoRef.current;
-      const tw = fi.width * lay.F;
-      const ax = lay.X0 + fi.centre * lay.F;
-      const ay = lay.Y0 + lay.F * 0.9;
-      const yh = ay - ORBIT.eye * lay.F;
-      /** Transform for a cut-out whose native base point is (bx, by). */
-      const place = (x: number, sc: number, bx: number, by: number) =>
-        `translate(${(ax + x * tw - bx).toFixed(1)}px,${((by - yh) * (sc - 1)).toFixed(1)}px) translate(${bx.toFixed(1)}px,${by.toFixed(1)}px)` +
-        ` scale(${sc.toFixed(4)}) translate(${(-bx).toFixed(1)}px,${(-by).toFixed(1)}px)`;
-      let farthest = 0;
       towers.forEach((t) => {
-        const P = E.siteOf(t.id);
-        const homeIdx = E.views.findIndex((v) => v.towerId === t.id);
-        const d0 = homeIdx >= 0 ? E.stopCams[homeIdx].ref : len(sub(P, onCircle(180)));
-        const pr = viewOf(cam, P, d0, d0);
-        farthest = Math.max(farthest, pr.z);
         const node = instRefs.current[t.id];
-        if (!node) return;
-        node.style.zIndex = String(Math.round(1000 - pr.z * 50));
-        node.style.transform = place(pr.x, pr.s, ax, ay);
-        const haze = hazeRefs.current[t.id];
-        if (haze) haze.style.opacity = Math.min(0.32, Math.max(0, (1 - pr.s) * 0.45)).toFixed(3);
+        if (node) node.style.transform = `translate(${(((manifest.towers[t.id]?.offset ?? 0) - pan) * lay.F).toFixed(1)}px,0)`;
       });
-      // Trees are drawn over the towers, so a belt that has gone behind them all fades away.
-      for (const b of E.belts) {
-        const node = beltRefs.current[b.id];
-        if (!node) continue;
-        const pr = viewOf(cam, b.P, b.homeRef, b.d0);
-        const op = (1 - smooth(farthest, farthest + 0.6, pr.z)) * smooth(0.35, 0.9, pr.z);
-        node.style.opacity = op.toFixed(3);
-        node.style.visibility = op < 0.01 ? 'hidden' : 'visible';
-        node.style.zIndex = String(Math.round(1000 - pr.z * 50));
-        if (op >= 0.01) node.style.transform = place(pr.x, pr.s, ax, lay.Y0 + lay.F);
-      }
-      // Sky: pans as the camera turns. Tiles repeat mirrored, so it never ends, and a
-      // full circle moves it by whole tile pairs, so it lines up again.
-      const T = manifest.sky.w * lay.F;
-      const pxPerRad = (Math.max(1, Math.round((2 * Math.PI * tw * E.stopCams[0].ref) / (2 * T))) * (2 * T)) / (2 * Math.PI);
-      const yawOf = (c: Cam, p: number) => p + Math.PI + wrapPi(Math.atan2(c.fwd[1], c.fwd[0]) - p - Math.PI);
-      const yaw0 = yawOf(E.stopCams[0], rad(E.views[0].angle));
-      const off = (yawOf(cam, phi) - yaw0) * pxPerRad;
-      const x0 = lay.X0 + manifest.sky.x * lay.F;
-      const j0 = Math.floor((0 - x0 - off) / T);
-      skyTileRefs.current.forEach((node, k) => {
-        if (!node) return;
-        const j = j0 + k;
-        node.style.transform = `translate(${(j * T + off).toFixed(1)}px,0)${Math.abs(j) % 2 === 1 ? ' scaleX(-1)' : ''}`;
-      });
-      if (groundRef.current) groundRef.current.style.opacity = String(smooth(0, 0.25, moving));
+      if (fgSetRef.current) fgSetRef.current.style.transform = `translate(${((-pan - swing * TURN_DEPTH.fg) * lay.F).toFixed(1)}px,0)`;
+      if (skyRef.current) skyRef.current.style.transform = `translate(${((-pan - swing * TURN_DEPTH.sky) * lay.F).toFixed(1)}px,0)`;
 
       // Intro settle.
       let q = 0;
@@ -501,23 +415,46 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         if (t >= 1) a.intro.active = false;
       }
 
+      // Lean in on the hovered floor, gently, and back out when nothing is hovered.
+      const hv = a.hover;
+      const at = hoverAt.current;
+      const lean = at && !a.zoom && !a.turn && !a.intro.active && !reduced ? HOVER_ZOOM : 1;
+      if (at && hv.s < 1.002) hv.O = [at[0], at[1]];
+      else if (at) {
+        hv.O[0] += (at[0] - hv.O[0]) * 0.1;
+        hv.O[1] += (at[1] - hv.O[1]) * 0.1;
+      }
+      hv.s += (lean - hv.s) * 0.08;
+      if (Math.abs(hv.s - lean) < 0.0005) hv.s = lean;
+      // Layers are composited only while they move. Once still, the browser paints them again at
+      // their real size, so the towers stay sharp when zoomed in on a floor.
+      const promote = Boolean(a.zoom || a.turn || a.intro.active || hv.s !== lean);
+      if (promote !== a.composited) {
+        a.composited = promote;
+        for (const n of Object.values(layerRefs.current)) if (n) n.style.willChange = promote ? 'transform' : 'auto';
+      }
+      // The floor card keeps its own size while the view leans in.
+      overlayRef.current?.style.setProperty('--unlean', (1 / hv.s).toFixed(4));
+
       for (const name of Object.keys(DEPTH) as LayerName[]) {
         const node = layerRefs.current[name];
         if (!node) continue;
         const d = DEPTH[name];
+        const hs = hv.s;
         const s = 1 + (Z - 1) * d.zoom * p;
         const si = 1 + 0.07 * q * d.intro;
         const cloud = name === 'sky' && !reduced ? Math.sin(now / 40000) * lay.F * 0.012 : 0;
         const tx = (C[0] - P[0]) * p - a.smoothed[0] * amp * d.par * (1 - p) + cloud;
         const ty = (C[1] - P[1]) * p - a.smoothed[1] * amp * 0.55 * d.par * (1 - p);
         node.style.transform =
+          (hs !== 1 ? `translate(${hv.O[0].toFixed(1)}px,${hv.O[1].toFixed(1)}px) scale(${hs.toFixed(4)}) translate(${(-hv.O[0]).toFixed(1)}px,${(-hv.O[1]).toFixed(1)}px) ` : '') +
           `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) ` +
           `translate(${P[0]}px,${P[1]}px) scale(${s.toFixed(4)}) translate(${-P[0]}px,${-P[1]}px) ` +
           `translate(${C[0]}px,${C[1]}px) scale(${si.toFixed(4)}) translate(${-C[0]}px,${-C[1]}px)`;
         if (name === 'building' && overlayRef.current) overlayRef.current.style.transform = node.style.transform;
         if (name === 'fg') {
           node.style.opacity = String(1 - smooth(0.08, 0.5, p));
-          node.style.filter = p > 0.01 ? `blur(${(p * 18).toFixed(1)}px)` : tt >= 0 && !reduced ? `blur(${(Math.sin(Math.PI * tt) * 5).toFixed(1)}px)` : '';
+          node.style.filter = p > 0.01 ? `blur(${(p * 18).toFixed(1)}px)` : tt >= 0 && !reduced ? `blur(${(Math.sin(Math.PI * tt) * 2).toFixed(1)}px)` : '';
         }
       }
       if (dimRef.current) dimRef.current.style.opacity = String(smooth(0, 0.55, p) * 0.6);
@@ -531,38 +468,40 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
 
   // ---------- pointer → floor ----------
   const lastTap = useRef<number | null>(null);
+  /** Stage point with the hover lean-in taken off (as if the view were not leaning). */
+  const unlean = ([x, y]: Point): Point => {
+    const { s, O } = anim.current.hover;
+    return [O[0] + (x - O[0]) / s, O[1] + (y - O[1]) / s];
+  };
   const pickFloor = (clientX: number, clientY: number) => {
-    [clientX, clientY] = local(clientX, clientY);
+    [clientX, clientY] = unlean(local(clientX, clientY));
     const a = anim.current;
     const amp = L.mobile ? 4 : 10;
     const offX = -a.smoothed[0] * amp;
     const offY = -a.smoothed[1] * amp * 0.55;
     const x = ((clientX - offX - L.X0) / L.F) * el.width;
     const y = ((clientY - offY - L.Y0) / L.F) * el.height;
+    if (!insidePolygon(el.outline, x, y)) return null;
     return floorAt(faces, x, y, floorCount);
   };
   const busy = () => zooming || turning || anim.current.intro.active;
 
   /** Is this stage point on one of the other towers in view? */
-  const onOtherTower = (x: number, y: number) => {
-    const fi = frameInfo;
-    const tw = fi.width * L.F;
-    const ax = L.X0 + fi.centre * L.F;
-    const ay = L.Y0 + L.F * 0.9;
-    const yh = ay - ORBIT.eye * L.F;
-    const cam = stopCams[viewIndex];
+  const onOtherTower = (sx: number, sy: number) => {
+    const [x, y] = unlean([sx, sy]);
+    const pan = panOf(viewIndex);
     return towers.some((t) => {
       if (t.id === tower.id) return false;
-      const homeIdx = views.findIndex((v) => v.towerId === t.id);
-      const d0 = homeIdx >= 0 ? stopCams[homeIdx].ref : 1;
-      const { x: dx, s: sc } = viewOf(cam, siteOf(t.id), d0, d0);
-      const map = (px: number, py: number): Point => [ax + dx * tw + (px - ax) * sc, ay + (ay - yh) * (sc - 1) + (py - ay) * sc];
-      const [x0, y0] = map(L.X0 + (fi.centre - fi.width / 2) * L.F, L.Y0 + fi.roof * L.F);
-      const [x1, y1] = map(L.X0 + (fi.centre + fi.width / 2) * L.F, L.Y0 + 0.9 * L.F);
-      return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+      const dx = ((manifest?.towers[t.id]?.offset ?? 0) - pan) * L.F;
+      const b = boundsOf[t.id];
+      const x0 = L.X0 + (b.x0 / el.width) * L.F + dx;
+      const x1 = L.X0 + (b.x1 / el.width) * L.F + dx;
+      const y0 = L.Y0 + (b.top / el.height) * L.F;
+      return x >= x0 && x <= x1 && y >= y0 && y <= L.Y0 + 0.9 * L.F;
     });
   };
   const [overBack, setOverBack] = useState(false);
+  const clipId = `hero-tower-${useId().replace(/:/g, '')}`;
 
   const onPointerMove = (e: RPointerEvent) => {
     const [px, py] = local(e.clientX, e.clientY);
@@ -582,6 +521,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       lastTap.current = null;
       const [px, py] = local(e.clientX, e.clientY);
       if (onOtherTower(px, py)) onTowerClick?.();
+      else onEmptyClick?.();
       return;
     }
     // Touch: first tap previews, a second tap on the same floor opens it.
@@ -610,27 +550,35 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
 
   const url = (f: string) => `${el.assets}/${f}`;
   const night = time === 'night';
-  const evening = time === 'evening';
+  const day = time === 'day';
   const frameStyle = rectStyle({ file: '', x: 0, y: 0, w: 1, h: 1 }, L);
   const bands = hovered !== null ? floorBands(hovered) : [];
+  {
+    // The loop leans in on the hovered floor's centre.
+    const pts = bands.flat();
+    hoverAt.current = pts.length
+      ? toScreen([(Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2, pts.reduce((m, p) => m + p[1], 0) / pts.length])
+      : null;
+  }
 
-  // A tower with fewer floors than the photo: cut the photo above its roof and add a parapet.
-  const photoTop = Math.max(...faces.map((f) => f.levels[0]));
-  const levelLine = (f: (typeof faces)[number], level: number) => floorQuad(f, level).slice(0, 2);
+  // A tower with fewer floors than its photo: cut the photo above its roof and add a parapet.
+  const levelLine = (f: PreparedFace, level: number) => floorQuad(f, level).slice(0, 2);
   const towerShape = (t: Tower) => {
+    const tf = facesOf[t.id];
+    const b = manifest.towers[t.id].building;
     const count = t.floors.length;
+    const photoTop = tf[0].levels[0];
     const roofLevel = count < photoTop ? count + 0.32 : null;
     let clip: string | undefined;
     if (roofLevel !== null) {
-      const b = manifest.building;
       const pct = ([x, y]: Point) =>
         `${(((x / el.width - b.x) / b.w) * 100).toFixed(3)}% ${(((y / el.width - b.y) / b.h) * 100).toFixed(3)}%`;
-      const pts = [...faces].sort((p, q) => p.quad[0][0] - q.quad[0][0]).flatMap((f) => levelLine(f, roofLevel));
+      const pts = tf.filter((f) => !f.follows).sort((p, q) => p.quad[0][0] - q.quad[0][0]).flatMap((f) => levelLine(f, roofLevel));
       const first = pct(pts[0]).split(' ')[1];
       const last = pct(pts[pts.length - 1]).split(' ')[1];
       clip = `polygon(0% 100%, 0% ${first}, ${pts.map(pct).join(', ')}, 100% ${last}, 100% 100%)`;
     }
-    return { count, roofLevel, clip, shadeTop: roofLevel ?? count + 1 };
+    return { faces: tf, count, roofLevel, clip };
   };
   const summary = hovered !== null ? floorSummary(project, tower.id, hovered) : null;
 
@@ -644,6 +592,19 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     const lx = right[0];
     const ly = (Math.min(...ys) + Math.max(...ys)) / 2;
     card = { lx, ly, x: lx + Math.max(56, L.F * 0.05), y: ly };
+    // Keep clear of the tower arrow (right edge, mid-height): step above or below it. Worked out
+    // on screen, with the lean-in applied, then taken back into the leaning layer.
+    const O = hoverAt.current ?? [lx, ly];
+    const k = HOVER_ZOOM;
+    const halfH = 48;
+    const cardRight = O[0] + k * (card.x - O[0]) + 320;
+    const sy = O[1] + k * (card.y - O[1]);
+    const arrowTop = L.vh / 2 - 34 - 12;
+    const arrowBottom = L.vh / 2 + 34 + 12;
+    if (cardRight > L.vw - 250 && sy + halfH > arrowTop && sy - halfH < arrowBottom) {
+      const to = sy < L.vh / 2 ? arrowTop - halfH : arrowBottom + halfH;
+      card.y = O[1] + (to - O[1]) / k;
+    }
   }
 
   return (
@@ -656,8 +617,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       onClick={onClick}
     >
       {/* ---- Sky ---- */}
-      <div ref={(n) => void (layerRefs.current.sky = n)} className="absolute inset-0 origin-top-left will-change-transform" style={{ isolation: 'isolate' }}>
-        <div className="absolute inset-0" style={{ background: 'linear-gradient(#8fb0d6, #b9cbe0)' }} />
+      <div ref={(n) => void (layerRefs.current.sky = n)} className="absolute inset-0 origin-top-left" style={{ isolation: 'isolate' }}>
+        <div className="absolute inset-0" style={{ background: 'linear-gradient(#21498f, #3c66ad)' }} />
         <div className="absolute inset-0" style={fade(night, { background: 'linear-gradient(#03081a, #0a1533 55%, #1a2550)' })} />
         <div
           className="absolute inset-0"
@@ -667,101 +628,67 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           }}
         >
           {/* Sky tiles, panned by the camera; every other one mirrored so they join seamlessly. */}
-          {[0, 1, 2, 3].map((k) => (
-            <div key={k} ref={(n) => void (skyTileRefs.current[k] = n)} style={{ ...rectStyle({ ...manifest.sky, x: manifest.sky.x - 1 / L.F, w: manifest.sky.w + 2 / L.F }, L), transformOrigin: '50% 50%' }}>
+          <div ref={skyRef} className="absolute inset-0">
+            <div style={rectStyle(manifest.sky, L)}>
               <img src={url(manifest.sky.file)} alt="" draggable={false} className="size-full" style={{ filter: GRADE[time].sky, transition: 'filter 1.2s ease' }} />
-              {/* The photo's sky behind the tower is a soft fill; cover it with real clouds from the side, which shows once the camera turns. */}
-              <div
-                className="absolute inset-y-0"
-                style={{
-                  left: '37%',
-                  width: '23%',
-                  backgroundImage: `url(${url(manifest.sky.file)})`,
-                  backgroundSize: `${(100 / 23) * 100}% 100%`,
-                  backgroundPosition: `${(72 / (100 - 23)) * 100}% 0`,
-                  filter: GRADE[time].sky,
-                  transition: 'filter 1.2s ease',
-                  maskImage: 'linear-gradient(to right, transparent, black 22%, black 78%, transparent)',
-                  WebkitMaskImage: 'linear-gradient(to right, transparent, black 22%, black 78%, transparent)',
-                }}
-              />
+              {manifest.sky.dayFile && <img src={url(manifest.sky.dayFile)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(day)} />}
             </div>
-          ))}
-          {/* Evening: sunset colours on the clouds, a low sun glowing from the right. */}
-          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'color', background: 'linear-gradient(to top, rgba(255,140,60,.85), rgba(255,110,96,.8) 25%, rgba(222,92,140,.72) 48%, rgba(124,96,184,.66) 72%, rgba(62,92,170,.6))' })} />
-          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'soft-light', background: 'linear-gradient(to top, rgba(255,170,90,.9), rgba(255,140,120,.35) 50%, rgba(80,100,190,.3))' })} />
-          <div className="absolute inset-0" style={fade(evening, { mixBlendMode: 'screen', background: 'radial-gradient(55% 42% at 80% 82%, rgba(255,206,140,.85), rgba(255,150,90,.3) 40%, transparent 72%)' })} />
+          </div>
           {/* Night: deep blue sky, clouds still visible, warm city glow on the horizon. */}
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'color', background: 'linear-gradient(rgba(26,44,120,.9), rgba(44,66,150,.85) 55%, rgba(98,78,150,.8) 82%, rgba(170,96,110,.75))' })} />
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'screen', background: 'linear-gradient(rgba(30,50,130,.35), transparent 60%)' })} />
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'screen', background: 'radial-gradient(75% 34% at 50% 100%, rgba(255,150,90,.5), rgba(200,100,140,.18) 50%, transparent 75%)' })} />
+          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'color', background: 'linear-gradient(rgba(22,36,104,.92), rgba(36,56,136,.88) 55%, rgba(70,64,132,.84) 80%, rgba(120,80,110,.8))' })} />
+          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'multiply', background: 'linear-gradient(rgba(70,84,140,.9), rgba(110,110,160,.75) 70%, rgba(150,120,140,.6))' })} />
+          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'screen', background: 'radial-gradient(75% 30% at 50% 92%, rgba(255,150,90,.32), rgba(200,100,140,.12) 50%, transparent 75%)' })} />
         </div>
       </div>
 
-      {/* ---- Building ---- */}
-      <div ref={(n) => void (layerRefs.current.building = n)} className="absolute inset-0 origin-top-left will-change-transform" style={{ isolation: 'isolate' }}>
+      {/* ---- Towers ---- */}
+      <div ref={(n) => void (layerRefs.current.building = n)} className="absolute inset-0 origin-top-left" style={{ isolation: 'isolate' }}>
         {towers.map((t) => {
-          const front = t.id === tower.id;
+          const layers = manifest.towers[t.id];
+          if (!layers) return null;
           const shape = towerShape(t);
+          const b = layers.building;
+          const mask = masked(url(b.file));
           return (
-            <div key={t.id} ref={(n) => void (instRefs.current[t.id] = n)} className="absolute inset-0 origin-top-left will-change-transform">
-          <div style={{ ...rectStyle(manifest.building, L), clipPath: shape.clip }}>
-            <img src={url(manifest.building.file)} alt={`${project.name} ${t.name}`} draggable={false} className="size-full" style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }} />
-            {shape.roofLevel !== null && (
-              <svg
-                viewBox={`${manifest.building.x * el.width} ${manifest.building.y * el.width} ${manifest.building.w * el.width} ${manifest.building.h * el.width}`}
-                preserveAspectRatio="none"
-                className="absolute inset-0 size-full"
-                style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }}
-              >
-                {faces.map((f, i) => {
-                  const lit = f.facing === 'right';
-                  const base = levelLine(f, shape.count + 0.02);
-                  const top = levelLine(f, shape.roofLevel!);
-                  const shadow = levelLine(f, shape.count - 0.06);
-                  return (
-                    <g key={i}>
-                      <polygon points={polygonPoints([shadow[0], shadow[1], base[1], base[0]])} fill="rgba(30,32,38,.55)" />
-                      <polygon points={polygonPoints([top[0], top[1], base[1], base[0]])} fill={lit ? '#e9e8e3' : '#c9cac7'} />
-                      <polygon points={polygonPoints([top[0], top[1], levelLine(f, shape.roofLevel! - 0.05)[1], levelLine(f, shape.roofLevel! - 0.05)[0]])} fill={lit ? '#f7f6f2' : '#dcdcd8'} />
-                    </g>
-                  );
-                })}
-              </svg>
-            )}
-            {/* Evening: sun from the right, the left faces fall into shade. */}
-            <div className="absolute inset-0" style={fade(evening, { ...masked(url(manifest.building.file)), mixBlendMode: 'soft-light', background: 'linear-gradient(to left, rgba(255,150,70,.95), rgba(255,140,110,.45) 55%, rgba(200,120,170,.25))' })} />
-            <div className="absolute inset-0" style={fade(evening, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', background: 'linear-gradient(to left, rgba(255,176,96,.32), transparent 45%)' })} />
-            <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'multiply', background: 'linear-gradient(to top, rgba(40,30,60,.35), transparent 45%)' })} />
-            <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'multiply', background: '#7085c8' })} />
-            <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', background: 'linear-gradient(rgba(60,90,190,.22), transparent 55%)' })} />
-            {/* Night: lit windows and a soft glow around them. */}
-            <img src={url(manifest.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', transitionDelay: night ? '0.5s' : '0s' })} />
-            <img src={url(manifest.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', filter: 'blur(14px) brightness(1.4)', transitionDelay: night ? '0.7s' : '0s' })} />
-            <div className="absolute inset-0" style={fade(night, { ...masked(url(manifest.building.file)), mixBlendMode: 'screen', background: 'linear-gradient(to top, rgba(255,190,120,.28), transparent 28%)' })} />
-            {/* Distance haze: the tower behind sits further into the air. */}
-            <div
-              ref={(n) => void (hazeRefs.current[t.id] = n)}
-              className="absolute inset-0"
-              style={{ ...masked(url(manifest.building.file)), background: HAZE[time], opacity: front ? 0 : 0.1, transition: 'background-color 1.2s ease' }}
-            />
-          </div>
-
-          {/* Face shading for the evening sun. */}
-          <svg viewBox={`0 0 ${el.width} ${el.height}`} style={{ ...frameStyle, ...fade(evening), mixBlendMode: 'multiply', pointerEvents: 'none' }}>
-            {faces
-              .filter((f) => f.facing === 'left')
-              .map((f, i) => {
-                const top = floorQuad(f, shape.shadeTop);
-                const bottom = floorQuad(f, 0);
-                return <polygon key={i} points={polygonPoints([top[0], top[1], bottom[2], bottom[3]])} fill="rgba(120,100,170,.34)" />;
-              })}
-          </svg>
+            <div key={t.id} ref={(n) => void (instRefs.current[t.id] = n)} className="absolute inset-0 origin-top-left">
+              <div style={{ ...rectStyle(b, L), clipPath: shape.clip }}>
+                <img src={url(b.file)} alt={`${project.name} ${t.name}`} draggable={false} className="size-full" style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }} />
+                {b.dayFile && <img src={url(b.dayFile)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(day)} />}
+                {shape.roofLevel !== null && (
+                  <svg
+                    viewBox={`${b.x * el.width} ${b.y * el.width} ${b.w * el.width} ${b.h * el.width}`}
+                    preserveAspectRatio="none"
+                    className="absolute inset-0 size-full"
+                    style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }}
+                  >
+                    {shape.faces.map((f, i) => {
+                      const base = levelLine(f, shape.count + 0.02);
+                      const top = levelLine(f, shape.roofLevel!);
+                      const shadow = levelLine(f, shape.count - 0.06);
+                      const lip = levelLine(f, shape.roofLevel! - 0.05);
+                      return (
+                        <g key={i}>
+                          <polygon points={polygonPoints([shadow[0], shadow[1], base[1], base[0]])} fill="rgba(30,32,38,.55)" />
+                          <polygon points={polygonPoints([top[0], top[1], base[1], base[0]])} fill="#e4dccf" />
+                          <polygon points={polygonPoints([top[0], top[1], lip[1], lip[0]])} fill="#f3ede3" />
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
+                {/* Night: the facade falls into blue shadow, the lit windows glow. */}
+                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'multiply', background: 'linear-gradient(to top, rgba(40,30,60,.35), transparent 45%)' })} />
+                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'multiply', background: '#6577b8' })} />
+                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'screen', background: 'linear-gradient(rgba(60,90,190,.18), transparent 55%)' })} />
+                <img src={url(layers.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...mask, mixBlendMode: 'screen', transitionDelay: night ? '0.5s' : '0s' })} />
+                <img src={url(layers.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...mask, mixBlendMode: 'screen', filter: 'blur(10px) brightness(1.3)', transitionDelay: night ? '0.7s' : '0s' })} />
+                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'screen', background: 'linear-gradient(to top, rgba(255,190,120,.24), transparent 26%)' })} />
+              </div>
             </div>
           );
         })}
 
-        {/* Floor highlight (under the trees) and focus dimming for the fly-in. */}
+        {/* Floor highlight (under the trees, inside the tower's outline) and focus dimming for the fly-in. */}
         <svg viewBox={`0 0 ${el.width} ${el.height}`} style={{
             ...frameStyle,
             zIndex: 5000,
@@ -769,6 +696,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
             overflow: 'visible',
           }}
         >
+          <defs>
+            <clipPath id={clipId}>
+              <polygon points={polygonPoints(el.outline)} />
+            </clipPath>
+          </defs>
           <g ref={dimRef} style={{ opacity: 0 }}>
             <path
               fillRule="evenodd"
@@ -776,70 +708,60 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
               d={`M-6000,-6000H12000V12000H-6000Z ${bands.map((b) => `M${polygonPoints(b).replace(/ /g, 'L')}Z`).join(' ')}`}
             />
           </g>
-          {bands.map((b, i) => (
-            <g key={i} style={{ mixBlendMode: 'screen' }}>
-              <polygon points={polygonPoints(b)} fill={night ? 'rgba(255,214,160,.32)' : 'rgba(255,236,200,.34)'} />
-              {/* Glow from stacked strokes: an SVG blur filter here stalls the page on fast hover. */}
-              <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={44} strokeLinejoin="round" opacity={0.1} />
-              <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={26} strokeLinejoin="round" opacity={0.16} />
-              <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={13} strokeLinejoin="round" opacity={0.3} />
-              <polygon points={polygonPoints(b)} fill="none" stroke="#f6dcae" strokeWidth={5} strokeLinejoin="round" />
-            </g>
-          ))}
+          <g clipPath={`url(#${clipId})`}>
+            {bands.map((b, i) => (
+              <g key={i} style={{ mixBlendMode: 'screen' }}>
+                <polygon points={polygonPoints(b)} fill={night ? 'rgba(255,214,160,.32)' : 'rgba(255,236,200,.36)'} />
+                {/* Glow from stacked strokes: an SVG blur filter here stalls the page on fast hover. */}
+                <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={9} strokeLinejoin="round" opacity={0.14} />
+                <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={5} strokeLinejoin="round" opacity={0.26} />
+                <polygon points={polygonPoints(b)} fill="none" stroke="#f6dcae" strokeWidth={1.6} strokeLinejoin="round" />
+              </g>
+            ))}
+          </g>
         </svg>
-
       </div>
 
-      {/* Ground under the trees: only seen while the camera moves, where a belt has risen off the bottom edge. */}
-      <div
-        ref={groundRef}
-        className="pointer-events-none absolute inset-x-0 bottom-0"
-        style={{
-          top: L.Y0 + L.F * 0.8,
-          opacity: 0,
-          background: `linear-gradient(to bottom, transparent, ${night ? '#05070d' : evening ? '#1d1a1c' : '#28302a'} 30%)`,
-        }}
-      />
-
       {/* ---- Foreground ---- */}
-      <div ref={(n) => void (layerRefs.current.fg = n)} className="absolute inset-0 origin-top-left will-change-transform" style={{ isolation: 'isolate' }}>
-        {/* Belts of trees round the site; each is a cut-out of the photo's foreground, every other one mirrored. */}
-        {belts.map((b) => {
-          const r = manifest.fg;
-          // Fade the padding the bake added past the photo's edge (on the right, or left when mirrored).
-          const mask = b.mirror
-            ? 'linear-gradient(to right, transparent 20%, black 31%, black 90%, transparent)'
-            : 'linear-gradient(to right, transparent, black 10%, black 69%, transparent 80%)';
+      <div ref={(n) => void (layerRefs.current.fg = n)} className="absolute inset-0 origin-top-left" style={{ isolation: 'isolate' }}>
+        {(() => {
+          const set = manifest.fg;
+          const r = set.layer;
+          // Fade the far ends of the widened strip.
+          const mask = 'linear-gradient(to right, transparent, black 8%, black 92%, transparent)';
           return (
-            <div
-              key={b.id}
-              ref={(n) => void (beltRefs.current[b.id] = n)}
-              className="absolute inset-0 origin-top-left"
-              style={{ visibility: 'hidden' }}
-            >
+            <div ref={fgSetRef} className="absolute inset-0">
               <div style={{ ...rectStyle(r, L), maskImage: mask, WebkitMaskImage: mask }}>
-                <div className="size-full" style={{ transform: b.mirror ? 'scaleX(-1)' : undefined }}>
-                  <img src={url(r.file)} alt="" draggable={false} className="size-full" style={{ filter: GRADE[time].fg, transition: 'filter 1.2s ease' }} />
-                  {manifest.lamps.map(([x, y], i) => (
-                    <div
-                      key={i}
-                      className="pointer-events-none absolute -translate-1/2 rounded-full"
-                      style={fade(night, {
-                        left: `${((x - r.x) / r.w) * 100}%`,
-                        top: `${((y - r.y) / r.h) * 100}%`,
-                        width: L.F * (i === 0 ? 0.11 : 0.07),
-                        height: L.F * (i === 0 ? 0.11 : 0.07),
-                        mixBlendMode: 'screen',
-                        background: 'radial-gradient(circle, rgba(255,214,150,.95) 0%, rgba(255,180,100,.35) 18%, rgba(255,160,90,.08) 45%, transparent 70%)',
-                        transitionDelay: night ? '0.9s' : '0s',
-                      })}
-                    />
-                  ))}
-                </div>
+                <img src={url(r.file)} alt="" draggable={false} className="size-full" style={{ filter: GRADE[time].fg, transition: 'filter 1.2s ease' }} />
+                {r.dayFile && <img src={url(r.dayFile)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(day)} />}
+                {/* Night: the clubhouse and lamps keep their own light. */}
+                <img
+                  src={url(set.lights.file)}
+                  alt=""
+                  draggable={false}
+                  className="absolute inset-0 size-full"
+                  // Masked to the foreground: the lights are on black, and outside the trees there is nothing to screen them onto.
+                  style={fade(night, { ...masked(url(r.file)), mixBlendMode: 'screen', transitionDelay: night ? '0.6s' : '0s' })}
+                />
+                {manifest.lamps.map(([x, y], i) => (
+                  <div
+                    key={i}
+                    className="pointer-events-none absolute -translate-1/2 rounded-full"
+                    style={fade(night, {
+                      left: `${((x - r.x) / r.w) * 100}%`,
+                      top: `${((y - r.y) / r.h) * 100}%`,
+                      width: L.F * 0.045,
+                      height: L.F * 0.045,
+                      mixBlendMode: 'screen',
+                      background: 'radial-gradient(circle, rgba(255,214,150,.95) 0%, rgba(255,180,100,.35) 18%, rgba(255,160,90,.08) 45%, transparent 70%)',
+                      transitionDelay: night ? '0.9s' : '0s',
+                    })}
+                  />
+                ))}
               </div>
             </div>
           );
-        })}
+        })()}
       </div>
 
       {/* Floor card: always on top, never behind a tower or the trees. */}
@@ -855,10 +777,10 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         />
       )}
 
-      {/* ---- Atmosphere: haze, vignette, film grain ---- */}
-      <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 55% 45%, transparent 55%, rgba(5,8,18,.55))' }} />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/4" style={{ background: 'linear-gradient(to top, rgba(7,11,21,.55), transparent)' }} />
-      <div className="grain pointer-events-none absolute inset-0 opacity-[0.07] mix-blend-overlay" />
+      {/* ---- Atmosphere: vignette and film grain ---- */}
+      <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 55% 45%, transparent 55%, rgba(5,8,18,.5))' }} />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/4" style={{ background: 'linear-gradient(to top, rgba(7,11,21,.5), transparent)' }} />
+      <div className="grain pointer-events-none absolute inset-0 opacity-[0.06] mix-blend-overlay" />
       <div ref={coverRef} className="pointer-events-none absolute inset-0 bg-ink-900" style={{ opacity: 1 }} />
     </div>
   );

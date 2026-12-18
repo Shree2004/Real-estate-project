@@ -1,17 +1,20 @@
+import { useId } from 'react';
 import { motion } from 'motion/react';
 import type { TimeOfDay } from '@re/shared';
 import { useViewer } from '../../store/viewer';
 
 const OPTIONS: { id: TimeOfDay; label: string }[] = [
   { id: 'day', label: 'Day' },
-  { id: 'evening', label: 'Evening' },
+  { id: 'sunset', label: 'Sunset' },
   { id: 'night', label: 'Night' },
 ];
 
-/** Time of day as a segmented control, sized to sit on frosted glass. */
+/** Day, sunset or night, as a segmented control sized to sit on frosted glass. */
 export function TimeToggle({ className = '' }: { className?: string }) {
   const time = useViewer((s) => s.timeOfDay);
   const setTime = useViewer((s) => s.setTimeOfDay);
+  // Its own id: the page has two toggles (desktop and phone), and a shared one makes the pill jump between them.
+  const seg = useId();
   return (
     <div className={`flex rounded-full border border-white/12 bg-ink-950/35 p-1 ${className}`} role="radiogroup" aria-label="Time of day">
       {OPTIONS.map((o) => (
@@ -26,7 +29,7 @@ export function TimeToggle({ className = '' }: { className?: string }) {
         >
           {time === o.id && (
             <motion.span
-              layoutId="time-seg"
+              layoutId={`time-seg-${seg}`}
               className="absolute inset-0 rounded-full bg-white/90 shadow-[0_2px_10px_rgba(0,0,0,.18)]"
               transition={{ type: 'spring', stiffness: 420, damping: 36 }}
             />
