@@ -9,3 +9,10 @@ bath          en_suite
 master-bath   modern_bathroom
 foyer         small_empty_house
 study         poly_haven_studio
+
+Stand-in outside views (views/), from Pexels (pexels.com), free to use under the Pexels License,
+until the site's own views are shot. Ordinary photos, resized; the walk-through wraps them around the view.
+
+views/pool-court        Jianghai, pexels.com/photo/41688553 (Hyderabad)   floors 1–6
+views/green-towers      Harsh Khandelwal, pexels.com/photo/38986358 (Mumbai)   floors 7–13
+views/gurugram-skyline  Lokesh Kumar, pexels.com/photo/16154229 (Gurugram), cropped   floors 14+

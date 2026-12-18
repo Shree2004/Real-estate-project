@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { CameraControls, ContactShadows, Environment, Lightformer, Line } from '@react-three/drei';
 import * as THREE from 'three';
-import { bounds, contains, innerPoint, isRect, roomSize, windowSides, type LayoutRoom, type Side, type UnitLayout } from '@re/shared';
+import { bounds, contains, innerPoint, isRect, roomSize, windowSides, type LayoutRoom, type Pt, type Side, type UnitLayout } from '@re/shared';
 import { Projector, type Anchor } from './Projector';
 import { Person } from './icons';
 import { buildRailings, buildWalls, furnish, toPlan, WALL_H, type Piece, type WallPiece } from './model';
@@ -30,6 +30,76 @@ export interface DollhouseProps {
   compact?: boolean;
   /** Step inside a room (index into rooms) for the 360° walk-through. */
   onWalk?: (i: number) => void;
+  /** The figure is being dragged over the home: the floor spots call out. */
+  seeking?: boolean;
+  /** Filled with a lookup of the room (index into rooms) under a point on screen. */
+  pickRef?: React.MutableRefObject<((x: number, y: number) => number | null) | null>;
+}
+
+// ---------------------------------------------------------------- walk-in spots
+
+/** Where you'd stand in each room: the circle on its floor, in plan feet. */
+const spotsOf = (layout: UnitLayout): Pt[] => layout.rooms.map((r) => innerPoint(r.outline));
+const SPOT_R = 1.05;
+const GROUND = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const groundAt = (ray: THREE.Ray, out = new THREE.Vector3()) => ray.intersectPlane(GROUND, out);
+
+const DISC = new THREE.CircleGeometry(SPOT_R, 40);
+const RING = new THREE.RingGeometry(SPOT_R * 0.8, SPOT_R, 48);
+const WHITE = new THREE.Color('#ffffff');
+const BRASS = new THREE.Color('#f0cf96');
+
+/**
+ * A soft circle on the floor of each room, like the spot under the cursor in
+ * a street-level map: quiet until you near it, then it lights up and grows.
+ * Drawn over the furniture so it is never hidden.
+ */
+function Spot({ at, on, seeking }: { at: THREE.Vector3; on: boolean; seeking: boolean }) {
+  const g = useRef<THREE.Group>(null);
+  const k = useRef(0);
+  const disc = useMemo(() => new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false }), []);
+  const ring = useMemo(() => new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false }), []);
+  useFrame(({ clock }, dt) => {
+    k.current += ((on ? 1 : 0) - k.current) * Math.min(1, dt * 12);
+    const t = k.current;
+    const pulse = seeking && !on ? 1 + 0.07 * Math.sin(clock.elapsedTime * 5) : 1;
+    g.current?.scale.setScalar((1 + 0.4 * t) * pulse);
+    ring.color.lerpColors(WHITE, BRASS, t);
+    disc.color.lerpColors(WHITE, BRASS, t);
+    ring.opacity = (seeking ? 0.85 : 0.5) + 0.45 * t;
+    disc.opacity = (seeking ? 0.16 : 0.08) + 0.22 * t;
+  });
+  return (
+    <group ref={g} position={at} rotation-x={-Math.PI / 2}>
+      <mesh geometry={DISC} material={disc} renderOrder={10} raycast={() => null} />
+      <mesh geometry={RING} material={ring} renderOrder={11} raycast={() => null} />
+    </group>
+  );
+}
+
+/** Fills `pickRef` with a lookup of the room under a point on screen (for dropping the figure). */
+function Picker({ layout, pickRef }: { layout: UnitLayout; pickRef: NonNullable<DollhouseProps['pickRef']> }) {
+  const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    const ray = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const v = new THREE.Vector3();
+    pickRef.current = (x, y) => {
+      const r = gl.domElement.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+      ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      if (!groundAt(ray.ray, v)) return null;
+      const p = toPlan(layout, v.x, v.z);
+      const i = layout.rooms.findIndex((room) => contains(room.outline, p));
+      return i < 0 ? null : i;
+    };
+    return () => {
+      pickRef.current = null;
+    };
+  }, [camera, gl, layout, pickRef]);
+  return null;
 }
 
 // ---------------------------------------------------------------- textures
@@ -279,7 +349,17 @@ function viewSides(layout: UnitLayout): Side[] {
   return [...s];
 }
 
-function Home({ layout, hovered, selected, onHover, onSelect }: Omit<DollhouseProps, 'command' | 'onHeading' | 'edges' | 'compact'>) {
+function Home({
+  layout,
+  hovered,
+  selected,
+  onHover,
+  onSelect,
+  onWalk,
+  spot,
+  onSpot,
+  seeking = false,
+}: Omit<DollhouseProps, 'command' | 'onHeading' | 'edges' | 'compact' | 'pickRef'> & { spot: number | null; onSpot: (i: number | null) => void }) {
   const [W, H] = layout.size;
   const all = useMemo(() => [...layout.rooms, ...layout.outdoor], [layout]);
   const walls = useMemo(() => [...buildWalls(layout), ...buildRailings(layout)], [layout]);
@@ -292,18 +372,32 @@ function Home({ layout, hovered, selected, onHover, onSelect }: Omit<DollhousePr
     const i = all.findIndex((r) => contains(r.outline, p));
     return i < 0 ? null : i;
   };
+  // The walk-in spot under the pointer: tested on the floor, through any furniture.
+  const spots = useMemo(() => spotsOf(layout), [layout]);
+  const spotPos = useMemo(() => spots.map(([x, y]) => new THREE.Vector3(x - W / 2, 0.08, y - H / 2)), [spots, W, H]);
+  const ground = useMemo(() => new THREE.Vector3(), []);
+  const spotAt = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
+    if (!onWalk || !groundAt(e.ray, ground)) return null;
+    const [x, y] = toPlan(layout, ground.x, ground.z);
+    const i = spots.findIndex(([sx, sy]) => Math.hypot(sx - x, sy - y) <= SPOT_R * 1.3);
+    return i < 0 ? null : i;
+  };
 
   return (
     <group
       onPointerMove={(e) => {
         if (e.pointerType !== 'mouse') return;
         e.stopPropagation();
-        onHover(pick(e));
+        const s = spotAt(e);
+        onSpot(s);
+        onHover(s ?? pick(e));
       }}
-      onPointerLeave={() => onHover(null)}
+      onPointerLeave={() => (onHover(null), onSpot(null))}
       onClick={(e) => {
         if (e.delta > 6) return;
         e.stopPropagation();
+        const s = spotAt(e);
+        if (s !== null) return onWalk?.(s);
         const i = pick(e);
         onSelect(i === selected ? null : i);
       }}
@@ -333,6 +427,8 @@ function Home({ layout, hovered, selected, onHover, onSelect }: Omit<DollhousePr
       </Rise>
       {selected !== null && all[selected] && <Highlight room={all[selected]} W={W} H={H} strong />}
       {hovered !== null && hovered !== selected && all[hovered] && <Highlight room={all[hovered]} W={W} H={H} strong={false} />}
+      {onWalk &&
+        spotPos.map((at, i) => <Spot key={i} at={at} on={spot === i || (seeking && hovered === i)} seeking={seeking} />)}
     </group>
   );
 }
@@ -342,7 +438,15 @@ export default function Dollhouse(props: DollhouseProps) {
   const [W, H] = layout.size;
   const span = Math.max(W, H);
   const [ready, setReady] = useState(false);
+  const [spot, setSpot] = useState<number | null>(null);
   const all = useMemo(() => [...layout.rooms, ...layout.outdoor], [layout]);
+  useEffect(() => {
+    document.body.style.cursor = spot !== null ? 'pointer' : '';
+    return () => {
+      document.body.style.cursor = '';
+    };
+  }, [spot]);
+  const stepIn = spot !== null && hovered === spot;
   const sides = useMemo(() => (compact ? [] : viewSides(layout)), [layout, compact]);
   // The room label follows the hovered room, else the picked one; it fades rather than unmounts.
   const shown = (hovered !== null ? all[hovered] : null) ?? (selected !== null ? all[selected] : null) ?? null;
@@ -375,36 +479,24 @@ export default function Dollhouse(props: DollhouseProps) {
         </div>
       ),
     })),
-    // A person on each room's floor: step inside it.
-    ...(props.onWalk
-      ? layout.rooms.map((r, i) => {
-          const [x, y] = innerPoint(r.outline);
-          return {
-            key: `walk-${i}`,
-            pos: new THREE.Vector3(x - W / 2, 0.8, y - H / 2 + 1.2),
-            normal: undefined,
-            body: (
-              <button
-                aria-label={`Walk into ${r.name}`}
-                title={`Walk into ${r.name}`}
-                onClick={() => props.onWalk?.(i)}
-                onPointerEnter={() => props.onHover(i)}
-                onPointerLeave={() => props.onHover(null)}
-                className={`pointer-events-auto grid place-items-center rounded-full bg-brass-300 text-ink-950 shadow-[0_4px_14px_rgba(0,0,0,.45)] ring-2 ring-white/85 transition-transform duration-200 hover:scale-[1.18] ${compact ? 'size-6' : 'size-7'}`}
-              >
-                <Person size={compact ? 13 : 15} />
-              </button>
-            ),
-          };
-        })
-      : []),
     {
       key: 'room',
       pos: roomPos,
       body: (
-        <div className="glass-strong rounded-full px-3 py-1.5 text-[11.5px] whitespace-nowrap text-white shadow-lg transition-opacity duration-200" style={{ opacity: shown ? 1 : 0 }}>
-          <span className="font-semibold">{room?.name}</span>
-          <span className="ml-1.5 text-white/60 tabular-nums">{room ? roomSize(room) : ''}</span>
+        <div className="glass-strong flex items-center rounded-full px-3 py-1.5 text-[11.5px] whitespace-nowrap text-white shadow-lg transition-opacity duration-200" style={{ opacity: shown ? 1 : 0 }}>
+          {stepIn || (props.seeking && shown) ? (
+            <>
+              <span className="mr-1.5 text-brass-300">
+                <Person size={12} />
+              </span>
+              <span className="font-semibold">Step into {room?.name}</span>
+            </>
+          ) : (
+            <>
+              <span className="font-semibold">{room?.name}</span>
+              <span className="ml-1.5 text-white/60 tabular-nums">{room ? roomSize(room) : ''}</span>
+            </>
+          )}
         </div>
       ),
     },
@@ -443,7 +535,18 @@ export default function Dollhouse(props: DollhouseProps) {
           <Lightformer form="rect" intensity={0.8} color="#dbe6ff" position={[-12, 4, 0]} rotation-y={Math.PI / 2} scale={[20, 6, 1]} />
           <Lightformer form="rect" intensity={0.6} color="#ffe2c0" position={[12, 4, 0]} rotation-y={-Math.PI / 2} scale={[20, 6, 1]} />
         </Environment>
-        <Home layout={layout} hovered={hovered} selected={selected} onHover={props.onHover} onSelect={props.onSelect} />
+        <Home
+          layout={layout}
+          hovered={hovered}
+          selected={selected}
+          onHover={props.onHover}
+          onSelect={props.onSelect}
+          onWalk={props.onWalk}
+          seeking={props.seeking}
+          spot={spot}
+          onSpot={setSpot}
+        />
+        {props.pickRef && <Picker layout={layout} pickRef={props.pickRef} />}
         <ContactShadows position={[0, -0.82, 0]} scale={span * 1.9} blur={2.6} opacity={0.55} far={12} resolution={512} color="#000000" />
         <Rig layout={layout} command={command} compact={compact} onHeading={onHeading} />
         <Projector anchors={anchors} />

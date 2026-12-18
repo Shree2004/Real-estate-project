@@ -229,8 +229,8 @@ export function FloorPage() {
           exit="exit"
           transition={{ duration: 0.45, ease: EASE }}
         >
-          <PlanArt drawing={drawing} compact={phone} />
-          <PlanOverlay drawing={drawing} status={status} dimmed={dimmed} active={active} onHover={setHovered} onPick={pickOnPlan} />
+          <PlanArt drawing={drawing} compact={phone} status={status} />
+          <PlanOverlay drawing={drawing} dimmed={dimmed} active={active} onHover={setHovered} onPick={pickOnPlan} />
           {homes.map((h) => {
             const u = drawing.units.find((x) => x.code === h.slotCode);
             if (!u) return null;

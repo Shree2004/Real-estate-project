@@ -2,19 +2,28 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Side, UnitLayout } from '@re/shared';
+import { Balcony } from './Balcony';
+import { eyeHeight, outlookFor, type ViewShot } from './outlook';
 import { Projector, type Anchor } from './Projector';
-import { angleDiff, exitsOf, panoFor, photoTurn, viewsOf, type Exit } from './walk';
+import { angleDiff, blendAt, exitsOf, homeFacing, panoFor, photoTurn, photoYaw, spacesOf, STOPS, viewsOf, type Exit, type Pano, type Shot, type Stop } from './walk';
 
 /**
  * S4 — standing in a room: a 360° photo you drag to look around, with
  * arrows on the floor through the real doorways to the next rooms.
+ *
+ * Three layers, back to front: the view for this floor (a 360° photo from
+ * that height), the room's photo with its window glass cut out, and the
+ * arrows. The time of day blends between real photos of the same spot where
+ * there are some, and tones the nearest one where there aren't.
  */
 
 export interface PanoramaProps {
   layout: UnitLayout;
   edges: Record<Side, string>;
-  /** Index into layout.rooms. */
+  /** Index into rooms then balconies (see spacesOf). */
   room: number;
+  /** The home's floor, for the view out of its windows. */
+  floor: number;
   /** The bearing you walked in on, to keep facing the same way; null to face the room's best view. */
   via: number | null;
   /** 0 morning · 1 day · 2 sunset · 3 night. */
@@ -31,55 +40,115 @@ const still = typeof window !== 'undefined' && window.matchMedia('(prefers-reduc
 
 const loader = new THREE.TextureLoader();
 const cache = new Map<string, Promise<THREE.Texture>>();
+const loaded = new Map<string, THREE.Texture>();
 function load(url: string): Promise<THREE.Texture> {
   let p = cache.get(url);
   if (!p) {
     p = loader.loadAsync(url).then((t) => {
       t.colorSpace = THREE.SRGBColorSpace;
-      t.minFilter = THREE.LinearFilter;
-      t.generateMipmaps = false;
-      t.anisotropy = 4;
+      // Mipmaps keep the far ground crisp when a view is pushed down to the floor's height.
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.generateMipmaps = true;
+      t.anisotropy = 8;
+      loaded.set(url, t);
       return t;
     });
     cache.set(url, p);
   }
   return p;
 }
+/** The sharpest copy of a photo already here (asking for it if not), else null. */
+function texOf(s: Shot): THREE.Texture | null {
+  const sharp = loaded.get(s.src);
+  if (sharp) return sharp;
+  void load(s.small).then(() => load(s.src));
+  return loaded.get(s.small) ?? null;
+}
 /** Resolves once a promise settles, or after ms, whichever is first. */
 const within = <T,>(p: Promise<T>, ms: number) => Promise.race([p.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
 
+/** The window glass of a photo as a soft mask, white where you see out. */
+const masks = new WeakMap<Pano, THREE.Texture>();
+function maskOf(p: Pano): THREE.Texture | null {
+  if (!p.windows?.length) return null;
+  let t = masks.get(p);
+  if (!t) {
+    const c = document.createElement('canvas');
+    c.width = 2048;
+    c.height = 1024;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, 2048, 1024);
+    g.scale(2, 2);
+    g.filter = 'blur(0.8px)';
+    // Red: glass to cut, for the view behind. Green: outdoors kept from the photo.
+    // Blue: a balcony railing, redrawn as metal bars over the view (the photo's own bars had its old scenery between them).
+    g.globalCompositeOperation = 'lighter';
+    for (const w of p.windows) {
+      const v = Math.round((w.clear ?? 1) * 255);
+      g.fillStyle = w.rail ? 'rgb(0,0,255)' : w.outside ? 'rgb(0,255,0)' : `rgb(${v},0,0)`;
+      g.beginPath();
+      w.pts.forEach(([x, y], i) => (i ? g.lineTo(x * 1024, y * 512) : g.moveTo(x * 1024, y * 512)));
+      g.closePath();
+      g.fill();
+    }
+    t = new THREE.CanvasTexture(c);
+    t.minFilter = THREE.LinearFilter;
+    t.generateMipmaps = false;
+    masks.set(p, t);
+  }
+  return t;
+}
+
 // ---------------------------------------------------------------- light
 
-interface Grade {
+/** How to tone a photo to stand in for a time of day it wasn't shot at. */
+interface Tone {
   tint: [number, number, number];
   exposure: number;
   sat: number;
+  /** Lamps on: keeps what was brightest bright and warm. */
   lamps: number;
 }
-const GRADES: Grade[] = [
-  { tint: [1.1, 0.97, 0.8], exposure: 0.96, sat: 0.92, lamps: 0 }, // morning: soft and warm
-  { tint: [1, 1, 1], exposure: 1.0, sat: 1.0, lamps: 0 }, // day
-  { tint: [1.32, 0.9, 0.62], exposure: 0.8, sat: 1.08, lamps: 0 }, // sunset: low orange sun
-  { tint: [1.32, 0.9, 0.62], exposure: 0.8, sat: 1.08, lamps: 1 }, // night: lamps on, dark blue outside
-];
-function gradeAt(t: number): Grade {
-  const i = Math.max(0, Math.min(2, Math.floor(t)));
-  const k = Math.max(0, Math.min(1, t - i));
-  const a = GRADES[i];
-  const b = GRADES[i + 1];
-  const m = (x: number, y: number) => x + (y - x) * k;
-  return { tint: [m(a.tint[0], b.tint[0]), m(a.tint[1], b.tint[1]), m(a.tint[2], b.tint[2])], exposure: m(a.exposure, b.exposure), sat: m(a.sat, b.sat), lamps: m(a.lamps, b.lamps) };
-}
+const AS_SHOT: Tone = { tint: [1, 1, 1], exposure: 1, sat: 1, lamps: 0 };
+const ROOM_TONE: Record<Stop, Tone> = {
+  morning: { tint: [1.08, 0.98, 0.86], exposure: 0.97, sat: 0.94, lamps: 0 },
+  day: AS_SHOT,
+  sunset: { tint: [1.22, 0.95, 0.74], exposure: 0.88, sat: 1.04, lamps: 0 },
+  night: { tint: [1.28, 0.92, 0.66], exposure: 0.52, sat: 0.9, lamps: 1 },
+};
+const VIEW_TONE: Record<Stop, Tone> = {
+  morning: { tint: [1.08, 0.98, 0.88], exposure: 0.96, sat: 0.9, lamps: 0 },
+  day: AS_SHOT,
+  sunset: { tint: [1.35, 0.9, 0.62], exposure: 0.8, sat: 1.1, lamps: 0 },
+  night: { tint: [0.42, 0.56, 1.0], exposure: 0.17, sat: 0.45, lamps: 0 },
+};
+/** How much of the room the glass reflects, by time of day: more once it's dark outside. */
+const REFLECT = [0.05, 0.03, 0.08, 0.2];
+const lerpAt = (xs: number[], t: number) => {
+  const i = Math.max(0, Math.min(xs.length - 2, Math.floor(t)));
+  return xs[i] + (xs[i + 1] - xs[i]) * Math.max(0, Math.min(1, t - i));
+};
 
 function photoMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
-      map: { value: null },
-      opacity: { value: 1 },
-      tint: { value: new THREE.Vector3(1, 1, 1) },
-      exposure: { value: 1 },
-      sat: { value: 1 },
-      lamps: { value: 0 },
+      mapA: { value: null },
+      mapB: { value: null },
+      k: { value: 0 },
+      tintA: { value: new THREE.Vector3(1, 1, 1) },
+      tintB: { value: new THREE.Vector3(1, 1, 1) },
+      toneA: { value: new THREE.Vector3(1, 1, 0) },
+      toneB: { value: new THREE.Vector3(1, 1, 0) },
+      glass: { value: null },
+      cut: { value: 0 },
+      reflect: { value: 0.05 },
+      tintO: { value: new THREE.Vector3(1, 1, 1) },
+      toneO: { value: new THREE.Vector3(1, 1, 0) },
+      lift: { value: 1 },
+      flatA: { value: new THREE.Vector4(0, 0, 0, 0) },
+      flatB: { value: new THREE.Vector4(0, 0, 0, 0) },
+      opacity: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -88,30 +157,114 @@ function photoMaterial() {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D map;
+      uniform sampler2D mapA;
+      uniform sampler2D mapB;
+      uniform float k;
+      uniform vec3 tintA;
+      uniform vec3 tintB;
+      uniform vec3 toneA; // exposure, saturation, lamps
+      uniform vec3 toneB;
+      uniform sampler2D glass;
+      uniform float cut;
+      uniform float reflect;
+      uniform vec3 tintO; // tone for the outdoors kept in the photo
+      uniform vec3 toneO;
+      uniform float lift; // photo height ÷ eye height, below 1 to see from higher up
+      uniform vec4 flatA; // an ordinary photo: view width (rad), height ÷ width, horizon up from its bottom, on
+      uniform vec4 flatB;
       uniform float opacity;
-      uniform vec3 tint;
-      uniform float exposure;
-      uniform float sat;
-      uniform float lamps;
       varying vec2 vUv;
-      void main() {
-        vec3 o = texture2D(map, vUv).rgb;
+      const float PI = 3.14159265;
+      // Where a direction on the sphere lands on an ordinary photo, wrapped as a cylinder:
+      // mirrored past its sides, and how far below its bottom (for the blur).
+      vec3 onPhoto(vec2 e, vec4 f) {
+        float lon = (e.x - 0.5) * 2.0 * PI;
+        float lat = clamp((e.y - 0.5) * PI, -1.45, 1.45);
+        float x = 0.5 + lon / f.x;
+        x = 1.0 - abs(mod(x, 2.0) - 1.0);
+        float y = f.z + tan(lat) / f.x / f.y;
+        // Below its bottom, mirrored (more of the same ground) and blurred.
+        float below = max(0.0, -y);
+        return vec3(x, clamp(abs(y), 0.003, 0.997), below);
+      }
+      vec3 pick(sampler2D map, vec2 uv, vec4 f) {
+        if (f.w < 0.5) return texture2D(map, uv).rgb;
+        vec3 p = onPhoto(uv, f);
+        vec3 c = texture2D(map, p.xy).rgb;
+        if (p.z > 0.0) c = mix(c, texture2D(map, p.xy, 5.0).rgb, smoothstep(0.0, 0.08, p.z));
+        return c;
+      }
+      vec3 graded(vec3 o, vec3 tint, vec3 tone) {
         float l = dot(o, vec3(0.2126, 0.7152, 0.0722));
-        vec3 c = mix(vec3(l), o, sat) * tint * exposure;
-        // Night: the room lit warm by its lamps; windows and sky (bright, not warm) go deep blue.
-        // Windows sit in a band from the horizon up to about 40° above it.
-        float band = smoothstep(0.47, 0.52, vUv.y) * (1.0 - smoothstep(0.68, 0.76, vUv.y));
-        float outside = band * smoothstep(0.6, 0.95, l) * (1.0 - smoothstep(0.02, 0.14, o.r - o.b));
-        vec3 room = mix(vec3(l), o, 0.85) * vec3(1.0, 0.74, 0.48) * 0.62;
-        vec3 sky = vec3(0.02, 0.04, 0.11) + o * vec3(0.03, 0.05, 0.12);
-        c = mix(c, mix(room, sky, outside), lamps);
-        gl_FragColor = vec4(c, opacity);
+        vec3 c = mix(vec3(l), o, tone.y) * tint * tone.x;
+        // Lamps on: lamps and lit shades (the brightest of the photo) stay bright and warm.
+        c += tone.z * smoothstep(0.72, 1.0, l) * o * vec3(1.0, 0.82, 0.58) * 0.55;
+        return c;
+      }
+      void main() {
+        // From higher up, a spot on the ground lies further below the horizon:
+        // look down at angle d and see what the photo shows at the angle with the same ground distance.
+        vec2 uv = vUv;
+        if (uv.y < 0.5 && lift < 0.999) {
+          float d = min((0.5 - uv.y) * 3.14159265, 1.565);
+          uv.y = 0.5 - atan(tan(d) * lift) / 3.14159265;
+        }
+        vec3 rawA = pick(mapA, uv, flatA);
+        vec3 rawB = pick(mapB, uv, flatB);
+        vec3 a = graded(rawA, tintA, toneA);
+        vec3 b = graded(rawB, tintB, toneB);
+        vec3 c = mix(a, b, k);
+        vec3 m = cut * texture2D(glass, vUv).rgb;
+        // The flat's own balcony through the glass: toned as outdoors, not as the room.
+        vec3 raw = mix(rawA, rawB, k);
+        c = mix(c, graded(raw, tintO, vec3(toneO.xy, 0.0)), m.g);
+        float g = m.r;
+        float see = 1.0 - g * (1.0 - reflect);
+        // A balcony railing: the view between dark metal bars, a handrail on top and a base rail below.
+        float rail = m.b;
+        if (rail > 0.004) {
+          float px = vUv.x * 1024.0 / 7.5;
+          float w = fwidth(px);
+          float bar = 1.0 - smoothstep(0.075, 0.075 + w, abs(fract(px) - 0.5));
+          float hand = 1.0 - smoothstep(0.2, 0.6, cut * texture2D(glass, vUv + vec2(0.0, 3.0 / 512.0)).b);
+          float shoe = 1.0 - smoothstep(0.2, 0.6, cut * texture2D(glass, vUv - vec2(0.0, 1.6 / 512.0)).b);
+          float metal = max(bar, max(hand, shoe));
+          // A little light along the top of the handrail.
+          vec3 steel = mix(vec3(0.05, 0.046, 0.042), vec3(0.2, 0.19, 0.18), hand * smoothstep(0.0, 1.0, fract(vUv.y * 512.0 / 3.0)));
+          c = mix(c, graded(steel, tintA, toneA), rail * metal);
+          see = mix(see, metal, rail);
+        }
+        gl_FragColor = vec4(c, opacity * see);
         #include <colorspace_fragment>
       }`,
     transparent: true,
     depthWrite: false,
   });
+}
+
+/** Points a material at the photos for this time of day. */
+function aim(m: THREE.ShaderMaterial, shots: { day: Shot } & Partial<Record<Stop, Shot>>, t: number, tones: Record<Stop, Tone>) {
+  const { from, to, k } = blendAt(shots, t);
+  const a = texOf(from.shot) ?? texOf(shots.day);
+  const b = texOf(to.shot) ?? a;
+  if (!a) return false;
+  const ta = from.own ? AS_SHOT : tones[STOPS[from.stop]];
+  const tb = to.own ? AS_SHOT : tones[STOPS[to.stop]];
+  const u = m.uniforms;
+  u.mapA.value = a;
+  u.mapB.value = b;
+  u.k.value = k;
+  u.tintA.value.set(...ta.tint);
+  u.tintB.value.set(...tb.tint);
+  u.toneA.value.set(ta.exposure, ta.sat, ta.lamps);
+  u.toneB.value.set(tb.exposure, tb.sat, tb.lamps);
+  // Outdoors seen in the photo: as shot if the photo is of this time, else toned like the view.
+  const oa = from.own ? AS_SHOT : VIEW_TONE[STOPS[from.stop]];
+  const ob = to.own ? AS_SHOT : VIEW_TONE[STOPS[to.stop]];
+  const mix = (x: number, y: number) => x + (y - x) * k;
+  u.tintO.value.set(mix(oa.tint[0], ob.tint[0]), mix(oa.tint[1], ob.tint[1]), mix(oa.tint[2], ob.tint[2]));
+  u.toneO.value.set(mix(oa.exposure, ob.exposure), mix(oa.sat, ob.sat), 0);
+  return true;
 }
 
 // ---------------------------------------------------------------- the view
@@ -311,16 +464,41 @@ interface SceneProps extends PanoramaProps {
   anchors: React.RefObject<Anchor[]>;
 }
 
+const ROOM_R = 100;
+const VIEW_R = 160;
+
+/** A place to stand: a photo, or a balcony built in 3D. */
+type Place = { kind: 'photo'; pano: Pano; turn: number } | { kind: 'balcony'; index: number };
+
 function Scene(props: SceneProps) {
-  const { layout, room, via, light, onGo, onHeading, onReady, setBusy, onShown, api, anchors, base } = props;
+  const { layout, room, via, light, floor, onGo, onHeading, onReady, setBusy, onShown, api, anchors, base } = props;
   const view = useRef<View>({ yaw: 0, pitch: -0.04, fov: base, vYaw: 0, vPitch: 0 });
   const tweens = useRef<Tween[]>([]);
+  const spaces = useMemo(() => spacesOf(layout), [layout]);
+  const outlook = outlookFor(floor);
+  const facingHome = useMemo(() => homeFacing(layout), [layout]);
+
+  // The floor's view, two layers so times shot from different spots can blend.
+  const viewA = useMemo(photoMaterial, []);
+  const viewB = useMemo(photoMaterial, []);
+  const viewAMesh = useRef<THREE.Mesh>(null);
+  const viewBMesh = useRef<THREE.Mesh>(null);
+  // The room photos: the one you're in, and the one you're stepping into.
   const front = useMemo(photoMaterial, []);
   const back = useMemo(photoMaterial, []);
   const frontMesh = useRef<THREE.Mesh>(null);
   const backMesh = useRef<THREE.Mesh>(null);
-  const geo = useMemo(() => {
-    const g = new THREE.SphereGeometry(100, 96, 48);
+  const place = useRef<{ front: Place | null; back: Place | null }>({ front: null, back: null });
+  const balconyOp = useRef(0);
+  const [balcony, setBalcony] = useState<number | null>(null);
+
+  const roomGeo = useMemo(() => {
+    const g = new THREE.SphereGeometry(ROOM_R, 96, 48);
+    g.scale(-1, 1, 1);
+    return g;
+  }, []);
+  const viewGeo = useMemo(() => {
+    const g = new THREE.SphereGeometry(VIEW_R, 64, 32);
     g.scale(-1, 1, 1);
     return g;
   }, []);
@@ -331,87 +509,164 @@ function Scene(props: SceneProps) {
   };
   const at = useRef(-1);
 
-  // Each frame: the light, on both photos.
+  const placeOf = (i: number): Place => {
+    const r = spaces[i];
+    const p = panoFor(r);
+    if (p) return { kind: 'photo', pano: p, turn: photoTurn(layout, i).turn };
+    return { kind: 'balcony', index: i };
+  };
+
+  // Each frame: the right photos for the time of day, on every layer.
   useFrame(() => {
-    const g = gradeAt(light);
-    for (const m of [front, back]) {
-      m.uniforms.tint.value.set(...g.tint);
-      m.uniforms.exposure.value = g.exposure;
-      m.uniforms.sat.value = g.sat;
-      m.uniforms.lamps.value = g.lamps;
+    const t = light;
+    const turnOf = (s: ViewShot) => (s.north !== undefined ? photoYaw(s.north) : photoYaw(s.aim ?? 0.5) - facingHome);
+    const { from, to, k } = blendAt(outlook.shots, t);
+    const toneOf = (own: boolean, stop: number) => (own ? AS_SHOT : VIEW_TONE[STOPS[stop]]);
+    const ta = toneOf(from.own, from.stop);
+    const tb = toneOf(to.own, to.stop);
+    const texA = texOf(from.shot) ?? texOf(outlook.shots.day);
+    const texB = texOf(to.shot) ?? texA;
+    const put = (m: THREE.ShaderMaterial, a: THREE.Texture | null, b: THREE.Texture | null, x: Tone, y: Tone, kk: number, op: number) => {
+      const u = m.uniforms;
+      u.mapA.value = a;
+      u.mapB.value = b;
+      u.k.value = kk;
+      u.tintA.value.set(...x.tint);
+      u.tintB.value.set(...y.tint);
+      u.toneA.value.set(x.exposure, x.sat, x.lamps);
+      u.toneB.value.set(y.exposure, y.sat, y.lamps);
+      u.opacity.value = a ? op : 0;
+    };
+    if (from.shot === to.shot) {
+      // One photo either side: blend its tones on one layer.
+      put(viewA, texA, texA, ta, tb, k, 1);
+      put(viewB, null, null, tb, tb, 0, 0);
+    } else {
+      // Two photos (say, shot by day and at sunset): the second fades in over the first.
+      put(viewA, texA, texA, ta, ta, 0, 1);
+      put(viewB, texB, texB, tb, tb, 0, k);
+    }
+    const eye = eyeHeight(floor);
+    viewA.uniforms.lift.value = Math.min(1, (from.shot.height ?? eye) / eye);
+    viewB.uniforms.lift.value = Math.min(1, (to.shot.height ?? eye) / eye);
+    const flatOf = (v: THREE.Vector4, s: ViewShot) =>
+      s.flat ? v.set(THREE.MathUtils.degToRad(s.flat.fov), s.flat.aspect, 1 - s.flat.horizon, 1) : v.set(0, 0, 0, 0);
+    flatOf(viewA.uniforms.flatA.value, from.shot);
+    flatOf(viewA.uniforms.flatB.value, from.shot);
+    flatOf(viewB.uniforms.flatA.value, to.shot);
+    flatOf(viewB.uniforms.flatB.value, to.shot);
+    viewAMesh.current?.rotation.set(0, turnOf(from.shot), 0);
+    viewBMesh.current?.rotation.set(0, turnOf(to.shot), 0);
+
+    const reflect = lerpAt(REFLECT, t);
+    for (const [m, which] of [
+      [front, 'front'],
+      [back, 'back'],
+    ] as const) {
+      const pl = place.current[which];
+      if (pl?.kind !== 'photo') continue;
+      aim(m, pl.pano.shots, t, ROOM_TONE);
+      const g = maskOf(pl.pano);
+      m.uniforms.glass.value = g;
+      m.uniforms.cut.value = g ? 1 : 0;
+      m.uniforms.reflect.value = reflect;
     }
   });
 
-  // Every room's small photo, so a jump always has something to show.
+  // Every room's small photo and this floor's view, so a jump always has something to show.
   useEffect(() => {
-    layout.rooms.forEach((r) => void load(panoFor(r).small));
-  }, [layout]);
+    spaces.forEach((r) => {
+      const p = panoFor(r);
+      if (p) void load(p.shots.day.small);
+    });
+    void load(outlook.shots.day.small).then(() => load(outlook.shots.day.src));
+  }, [spaces, outlook]);
 
-  // Arriving in a room.
+  // Arriving somewhere.
   useEffect(() => {
     let live = true;
-    const r = layout.rooms[room];
-    if (!r) return;
-    const p = panoFor(r);
-    const { turn, facing } = photoTurn(layout, room);
+    if (!spaces[room]) return;
+    const next = placeOf(room);
+    const { facing } = photoTurn(layout, room);
     const first = at.current < 0;
     const walking = !first && via !== null;
     const now = () => performance.now();
     const v = view.current;
     tweens.current.length = 0;
     v.vYaw = v.vPitch = 0;
+    const cur = place.current.front;
 
-    const sharpen = (mat: THREE.ShaderMaterial) =>
-      load(p.src).then((t) => {
-        if (live && mat.userData.src === p.small) {
-          mat.uniforms.map.value = t;
-          mat.userData.src = p.src;
-        }
-      });
+    // Fade the place you're leaving, and the one you're arriving at.
+    const fadeOut = (k: number) => {
+      if (cur?.kind === 'balcony') balconyOp.current = 1 - k;
+      else front.uniforms.opacity.value = 1 - k;
+    };
+    const fadeIn = (k: number) => {
+      if (next.kind === 'balcony') balconyOp.current = Math.max(balconyOp.current, k);
+      else back.uniforms.opacity.value = k;
+    };
 
     (async () => {
       setBusy(true);
       setShown(-1);
-      const sharp = load(p.src);
-      const small = load(p.small);
-      // Prefer the sharp photo if it comes quickly.
-      const ready = await within(sharp, first ? 1200 : 500);
-      const tex = ready ? await sharp : await small;
+      // Wait for this place's photo (the sharp one if it comes quickly) and the view.
+      const viewReady = load(outlook.shots.day.small);
+      if (next.kind === 'photo') {
+        const day = next.pano.shots.day;
+        const sharp = load(day.src);
+        const ok = await within(sharp, first ? 1200 : 500);
+        if (!ok) await load(day.small);
+      }
+      await within(viewReady, first ? 4000 : 800);
       if (!live) return;
 
       const settle = () => {
         if (!live) return;
-        // The new photo becomes the front one.
-        front.uniforms.map.value = back.uniforms.map.value;
-        front.userData.src = back.userData.src;
-        front.uniforms.opacity.value = 1;
-        back.uniforms.opacity.value = 0;
-        frontMesh.current?.rotation.set(0, turn, 0);
+        if (next.kind === 'photo') {
+          // The new photo becomes the front one.
+          place.current.front = next;
+          front.uniforms.opacity.value = 1;
+          back.uniforms.opacity.value = 0;
+          frontMesh.current?.rotation.set(0, next.turn, 0);
+          place.current.back = null;
+          balconyOp.current = 0;
+          setBalcony(null);
+        } else {
+          place.current.front = next;
+          place.current.back = null;
+          front.uniforms.opacity.value = 0;
+          back.uniforms.opacity.value = 0;
+          balconyOp.current = 1;
+        }
         at.current = room;
         setShown(room);
         setBusy(false);
-        if (!ready) void sharpen(front);
         // Neighbours next, so the next step is sharp.
-        exitsOf(layout, room).forEach((e) => layout.rooms[e.to] && void load(panoFor(layout.rooms[e.to]).src));
+        exitsOf(layout, room).forEach((e) => {
+          const p = spaces[e.to] && panoFor(spaces[e.to]);
+          if (p) void load(p.shots.day.src);
+        });
       };
 
-      back.uniforms.map.value = tex;
-      back.userData.src = ready ? p.src : p.small;
-      backMesh.current?.rotation.set(0, turn, 0);
+      if (next.kind === 'photo') {
+        place.current.back = next;
+        backMesh.current?.rotation.set(0, next.turn, 0);
+      } else setBalcony(next.index);
 
       if (first || still) {
         v.yaw = via ?? facing;
-        v.pitch = -0.04;
-        back.uniforms.opacity.value = 1;
-        front.uniforms.opacity.value = 0;
+        v.pitch = next.kind === 'balcony' ? -0.12 : -0.04;
+        fadeOut(1);
+        fadeIn(1);
         settle();
         onReady?.();
         return;
       }
 
       const t0 = now();
+      const pitchTo = next.kind === 'balcony' ? -0.12 : -0.04;
       if (walking) {
-        // Turn to the doorway, step through it (zoom in while the next room fades up), then settle.
+        // Turn to the doorway, step through it (zoom in while the next place fades up), then settle.
         const y0 = v.yaw;
         const dy = angleDiff(via!, y0);
         const p0 = v.pitch;
@@ -419,30 +674,29 @@ function Scene(props: SceneProps) {
         tweens.current.push({ start: t0, dur: turnMs, step: (k) => ((v.yaw = y0 + dy * k), (v.pitch = p0 + (-0.08 - p0) * k)) });
         const f0 = v.fov;
         tweens.current.push({ start: t0 + turnMs, dur: 520, ease: (k) => k * k, step: (k) => (v.fov = f0 - f0 * 0.36 * k) });
-        tweens.current.push({ start: t0 + turnMs + 180, dur: 420, step: (k) => ((back.uniforms.opacity.value = k), (front.uniforms.opacity.value = 1 - k * 0.6)) });
+        tweens.current.push({ start: t0 + turnMs + 180, dur: 420, step: (k) => (fadeIn(k), fadeOut(k * 0.6)) });
+        tweens.current.push({ start: t0 + turnMs + 610, dur: 1, step: () => fadeOut(1) });
         tweens.current.push({
           start: t0 + turnMs + 600,
           dur: 620,
           ease: easeOut,
-          step: (k) => ((v.fov = f0 * 0.64 + (base - f0 * 0.64) * k), (v.pitch = -0.08 + 0.04 * k)),
+          step: (k) => ((v.fov = f0 * 0.64 + (base - f0 * 0.64) * k), (v.pitch = -0.08 + (pitchTo + 0.08) * k)),
           done: settle,
         });
-        // The photo zoomed in on arrival; swap fronts once it is fully shown.
-        tweens.current.push({ start: t0 + turnMs + 610, dur: 1, step: () => {}, done: () => (front.uniforms.opacity.value = 0) });
       } else {
         // A jump (tabs, plan): dip, swap, rise.
         const f0 = v.fov;
-        tweens.current.push({ start: t0, dur: 320, step: (k) => ((front.uniforms.opacity.value = 1 - k), (v.fov = f0 + 4 * k)) });
+        tweens.current.push({ start: t0, dur: 320, step: (k) => (fadeOut(k), (v.fov = f0 + 4 * k)) });
         tweens.current.push({
           start: t0 + 330,
           dur: 1,
           step: () => {},
           done: () => {
             v.yaw = facing;
-            v.pitch = -0.04;
+            v.pitch = pitchTo;
           },
         });
-        tweens.current.push({ start: t0 + 340, dur: 520, ease: easeOut, step: (k) => ((back.uniforms.opacity.value = k), (v.fov = base + 6 * (1 - k))), done: settle });
+        tweens.current.push({ start: t0 + 340, dur: 520, ease: easeOut, step: (k) => (fadeIn(k), (v.fov = base + 6 * (1 - k))), done: settle });
       }
     })();
     return () => {
@@ -451,7 +705,7 @@ function Scene(props: SceneProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, layout]);
 
-  const indoor = useMemo(() => (shown >= 0 ? exitsOf(layout, shown).filter((e) => e.to < layout.rooms.length) : []), [layout, shown]);
+  const exits = useMemo(() => (shown >= 0 ? exitsOf(layout, shown) : []), [layout, shown]);
 
   api.current.lookAt = (yaw: number) => {
     const v = view.current;
@@ -465,9 +719,12 @@ function Scene(props: SceneProps) {
 
   return (
     <>
-      <mesh ref={frontMesh} geometry={geo} material={front} renderOrder={0} raycast={() => null} />
-      <mesh ref={backMesh} geometry={geo} material={back} renderOrder={1} raycast={() => null} />
-      {indoor.map((e) => (
+      <mesh ref={viewAMesh} geometry={viewGeo} material={viewA} renderOrder={-3} raycast={() => null} />
+      <mesh ref={viewBMesh} geometry={viewGeo} material={viewB} renderOrder={-2} raycast={() => null} />
+      <mesh ref={frontMesh} geometry={roomGeo} material={front} renderOrder={0} raycast={() => null} />
+      <mesh ref={backMesh} geometry={roomGeo} material={back} renderOrder={1} raycast={() => null} />
+      {balcony !== null && <Balcony layout={layout} index={balcony} opacity={balconyOp} light={light} />}
+      {exits.map((e) => (
         <Arrow key={`${shown}-${e.to}`} exit={e} shown={shown === room} onGo={(x) => onGo(x.to, x.yaw)} />
       ))}
       <Look view={view} base={base} onHeading={onHeading} tweens={tweens} />
@@ -479,7 +736,8 @@ function Scene(props: SceneProps) {
 type Label = { key: string; pos: THREE.Vector3; body: (on: boolean) => React.ReactNode };
 
 function Panorama(props: PanoramaProps) {
-  const { layout, edges, onGo } = props;
+  const { layout, onGo } = props;
+  const outlook = outlookFor(props.floor);
   const [busy, setBusy] = useState(true);
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(-1);
@@ -490,66 +748,64 @@ function Panorama(props: PanoramaProps) {
 
   const labels = useMemo(() => {
     if (shown < 0) return [];
+    const spaces = spacesOf(layout);
     const exits = exitsOf(layout, shown);
-    const views = viewsOf(layout, shown);
-    const indoor = exits.filter((e) => e.to < layout.rooms.length);
-    const outside = exits.filter((e) => e.to >= layout.rooms.length);
+    const outdoorHere = spaces[shown].kind === 'outdoor';
+    const views = outdoorHere ? [] : viewsOf(layout, shown);
     const dir = (yaw: number, r: number, y: number) => new THREE.Vector3(Math.sin(yaw) * r, y, -Math.cos(yaw) * r);
     const out: Label[] = [];
-    for (const e of indoor)
+    for (const e of exits) {
+      const toOutside = spaces[e.to].kind === 'outdoor';
+      const v = toOutside ? views.find((w) => Math.abs(angleDiff(w.yaw, e.yaw)) < 0.6) : undefined;
       out.push({
         key: `go-${shown}-${e.to}`,
         pos: dir(e.yaw, ARROW_R + 1.1, FLOOR_Y),
         body: (live) => (
           <button
             onClick={() => onGo(e.to, e.yaw)}
-            className={`${live ? 'pointer-events-auto' : ''} rounded-full bg-black/45 px-3 py-1 text-[11.5px] font-semibold whitespace-nowrap text-white shadow-lg backdrop-blur-md transition-colors hover:bg-brass-300 hover:text-ink-950`}
+            className={`${live ? 'pointer-events-auto' : ''} rounded-full bg-black/45 px-3 py-1 text-center text-[11.5px] font-semibold whitespace-nowrap text-white shadow-lg backdrop-blur-md transition-colors hover:bg-brass-300 hover:text-ink-950`}
           >
             {e.label}
-          </button>
-        ),
-      });
-    for (const e of outside) {
-      const v = views.find((w) => Math.abs(angleDiff(w.yaw, e.yaw)) < 0.6);
-      out.push({
-        key: `out-${shown}-${e.to}`,
-        pos: dir(e.yaw, 10, -0.6),
-        body: (live) => (
-          <button
-            onClick={() => api.current.lookAt(e.yaw)}
-            className={`${live ? 'pointer-events-auto' : ''} flex items-center gap-2 rounded-xl border border-white/25 bg-black/35 px-3 py-2 text-left whitespace-nowrap text-white shadow-lg backdrop-blur-md transition-colors hover:border-brass-300/70`}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12" className="text-brass-300">
-              <path d="M3 9 9 3M4.5 3H9v4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span className="leading-tight">
-              <span className="block text-[12px] font-semibold">{e.label}</span>
-              {v && <span className="block text-[10px] text-white/65">Views of {edges[v.side]}</span>}
-            </span>
+            {v && <span className="block text-[9.5px] font-medium opacity-70">Views of {outlook.name}</span>}
           </button>
         ),
       });
     }
+    // Windows: what they look out on.
     for (const w of views) {
-      if (outside.some((e) => Math.abs(angleDiff(w.yaw, e.yaw)) < 0.6)) continue;
+      if (exits.some((e) => spaces[e.to].kind === 'outdoor' && Math.abs(angleDiff(w.yaw, e.yaw)) < 0.6)) continue;
       out.push({
         key: `view-${shown}-${w.side}`,
         pos: dir(w.yaw, 10, 0.9),
         body: () => (
           <div className="text-center whitespace-nowrap" style={{ textShadow: '0 1px 8px rgba(0,0,0,.6)' }}>
             <p className="text-[9px] font-semibold tracking-[0.24em] text-white/70 uppercase">Views of</p>
-            <p className="text-[12px] font-semibold tracking-[0.16em] text-white uppercase">{edges[w.side]}</p>
+            <p className="text-[12px] font-semibold tracking-[0.16em] text-white uppercase">{outlook.name}</p>
+          </div>
+        ),
+      });
+    }
+    // Out on a balcony: what lies ahead.
+    if (outdoorHere) {
+      const yaw = photoTurn(layout, shown).facing;
+      out.push({
+        key: `ahead-${shown}`,
+        pos: dir(yaw, 12, 1.4),
+        body: () => (
+          <div className="text-center whitespace-nowrap" style={{ textShadow: '0 1px 8px rgba(0,0,0,.6)' }}>
+            <p className="text-[9px] font-semibold tracking-[0.24em] text-white/70 uppercase">Views of</p>
+            <p className="text-[12px] font-semibold tracking-[0.16em] text-white uppercase">{outlook.name}</p>
           </div>
         ),
       });
     }
     return out;
-  }, [layout, edges, shown, onGo]);
+  }, [layout, outlook, shown, onGo]);
   anchors.current.length = labels.length;
 
   return (
     <div className="relative size-full select-none">
-      <Canvas flat dpr={[1, 2]} camera={{ fov: base, near: 0.1, far: 300, position: [0, 0, 0] }} gl={{ antialias: true }} style={{ opacity: ready ? 1 : 0, transition: 'opacity .5s ease' }}>
+      <Canvas flat dpr={[1, 2]} camera={{ fov: base, near: 0.05, far: 400, position: [0, 0, 0] }} gl={{ antialias: true }} style={{ opacity: ready ? 1 : 0, transition: 'opacity .5s ease' }}>
         <Scene
           {...props}
           base={base}

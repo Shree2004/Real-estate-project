@@ -4,6 +4,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { nearestOpenFloor, roomSize } from '@re/shared';
 import { useHome, useMedia } from './hooks';
 import { Person } from './icons';
+import { Pegman } from './Pegman';
 import { roomSlugs } from './walk';
 import { Brand, HomeHeader, HomeTabs, MiniPlan, type HomeInfo } from './UnitPanel';
 import type { ViewCommand, ViewMove } from './Dollhouse';
@@ -59,6 +60,8 @@ export function UnitPage() {
   const [mode, setMode] = useState<'angle' | 'top'>('angle');
   const [heading, setHeading] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [carrying, setCarrying] = useState(false);
+  const pickRef = useRef<((x: number, y: number) => number | null) | null>(null);
   const n = useRef(0);
   const send = (c: ViewMove) => setCommand({ ...c, n: ++n.current });
 
@@ -124,9 +127,24 @@ export function UnitPage() {
           onHeading={setHeading}
           compact={phone}
           onWalk={walk}
+          seeking={carrying}
+          pickRef={pickRef}
         />
       </Suspense>
     </div>
+  );
+
+  // Tap the figure: step into the picked room, else the living room.
+  const living = Math.max(0, layout.rooms.findIndex((r) => r.kind === 'living'));
+  const pegman = (
+    <Pegman
+      compact={phone}
+      pickAt={(x, y) => pickRef.current?.(x, y) ?? null}
+      onCarry={setCarrying}
+      onOver={setHovered}
+      onDrop={walk}
+      onTap={() => walk(selected !== null && selected < layout.rooms.length ? selected : living)}
+    />
   );
 
   const viewTools = (
@@ -223,7 +241,10 @@ export function UnitPage() {
           {stage}
           <div className="absolute inset-x-3 bottom-2 flex items-end justify-between">
             {viewTools}
-            <div className="scale-90">{compass}</div>
+            <div className="flex items-center gap-2">
+              {pegman}
+              <div className="scale-90">{compass}</div>
+            </div>
           </div>
           <div className="pointer-events-auto absolute inset-x-3 top-2 flex justify-center">{roomChip}</div>
         </div>
@@ -309,10 +330,11 @@ export function UnitPage() {
             style={{ background: 'radial-gradient(85% 80% at 50% 40%, #223050, #0d1423 78%)' }}
           >
             {stage}
-            <p className="pointer-events-none absolute top-4 left-5 text-[11px] text-white/40">Drag to turn · scroll to zoom · tap a person to step inside</p>
+            <p className="pointer-events-none absolute top-4 left-5 text-[11px] text-white/40">Drag to turn · scroll to zoom · tap a floor circle or drag the figure in to step inside</p>
             <div className="absolute top-4 right-4">{compass}</div>
             <MiniPlan className="absolute bottom-4 left-4 w-[190px]" layout={layout} active={active} onHover={setHovered} onPick={(i) => pick(i === selected ? null : i)} />
             <div className="absolute inset-x-0 bottom-5 flex justify-center">{roomChip}</div>
+            <div className="absolute right-4 bottom-4">{pegman}</div>
           </div>
         </div>
       </motion.div>

@@ -1,81 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { bounds, roomSize, type Pt, type UnitLayout } from '@re/shared';
 import { useHome, useMedia } from './hooks';
-import { clockOf, LIGHTS, roomSlugs, standAt } from './walk';
+import { outlookFor } from './outlook';
+import { roomSlugs, spacesOf, standAt } from './walk';
 
 // three.js and the photos only load once someone steps inside.
 const Panorama = lazy(() => import('./Panorama'));
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-const lightIndex = (name: string | null) => {
-  const i = LIGHTS.findIndex((l) => l.toLowerCase() === name);
-  return i < 0 ? 1 : i;
-};
-
-/** The sun, or the moon after dark. */
-function SunMoon({ t }: { t: number }) {
-  if (t > 2.5)
-    return (
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-        <path d="M10.8 11.6A5 5 0 0 1 6.4 3.1a5.2 5.2 0 1 0 6.5 6.5 5 5 0 0 1-2.1 2Z" fill="#dfe7ff" />
-      </svg>
-    );
-  const c = t > 1.6 ? '#ffb46b' : '#ffe2a3';
-  return (
-    <svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden>
-      <circle r="3.6" fill={c} />
-      {Array.from({ length: 8 }, (_, i) => (
-        <line key={i} x1="0" y1="-5.6" x2="0" y2="-7.4" stroke={c} strokeWidth="1.4" strokeLinecap="round" transform={`rotate(${i * 45})`} />
-      ))}
-    </svg>
-  );
-}
-
-/** "Explore the light": morning to night on the same room. */
-function LightSlider({ value, onChange, onDone, compact }: { value: number; onChange: (v: number) => void; onDone: (v: number) => void; compact?: boolean }) {
-  const pct = (value / 3) * 100;
-  return (
-    <div className={compact ? '' : 'w-[300px]'}>
-      <div className="flex items-baseline justify-between">
-        <span className="text-[12px] font-semibold text-white">Explore the light</span>
-        <span className="text-[12px] text-white/70 tabular-nums">{clockOf(value)}</span>
-      </div>
-      <div className="relative mt-3 h-9">
-        <div
-          className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full"
-          style={{ background: 'linear-gradient(90deg, #f6d9a4, #ffffff 33%, #ff9d5c 66%, #2b3d78)' }}
-        />
-        <div
-          className="pointer-events-none absolute top-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/70 bg-black/40 shadow-lg backdrop-blur-md"
-          style={{ left: `${pct}%` }}
-        >
-          <SunMoon t={value} />
-        </div>
-        <input
-          type="range"
-          min={0}
-          max={3}
-          step={0.01}
-          value={value}
-          aria-label="Time of day"
-          onChange={(e) => onChange(Number(e.target.value))}
-          onPointerUp={(e) => onDone(Number((e.target as HTMLInputElement).value))}
-          onKeyUp={(e) => onDone(Number((e.target as HTMLInputElement).value))}
-          className="absolute inset-0 w-full cursor-pointer opacity-0"
-        />
-      </div>
-      <div className="mt-1 flex justify-between text-[10.5px] text-white/60">
-        {LIGHTS.map((l, i) => (
-          <button key={l} onClick={() => (onChange(i), onDone(i))} className={`transition-colors hover:text-white ${Math.round(value) === i ? 'text-white' : ''}`}>
-            {l}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
+/** The walk-through is shown at one time of day: early afternoon, sun high, rooms bright. */
+const AFTERNOON = 1;
 
 /** The home from above: where you stand and which way you look. */
 function WalkMap({ layout, room, heading, onPick }: { layout: UnitLayout; room: number; heading: number; onPick: (i: number) => void }) {
@@ -83,7 +19,7 @@ function WalkMap({ layout, room, heading, onPick }: { layout: UnitLayout; room: 
   const b = bounds(all.flatMap((r) => r.outline));
   const pad = 1.5;
   const path = (pts: Pt[]) => `M${pts.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
-  const [x, y] = standAt(layout.rooms[room]);
+  const [x, y] = standAt(all[room], layout);
   const deg = (heading * 180) / Math.PI;
   return (
     <svg viewBox={`${b.x - pad} ${b.y - pad} ${b.w + pad * 2} ${b.h + pad * 2}`} className="block w-full">
@@ -96,8 +32,8 @@ function WalkMap({ layout, room, heading, onPick }: { layout: UnitLayout; room: 
             fill={i === room ? 'rgba(240,207,150,.4)' : indoor ? 'rgba(255,255,255,.07)' : 'rgba(126,165,99,.22)'}
             stroke="rgba(255,255,255,.42)"
             strokeWidth={0.3}
-            className={indoor && i !== room ? 'cursor-pointer transition-[fill] duration-200 hover:fill-white/20' : ''}
-            onClick={() => indoor && i !== room && onPick(i)}
+            className={i !== room ? 'cursor-pointer transition-[fill] duration-200 hover:fill-white/20' : ''}
+            onClick={() => i !== room && onPick(i)}
           >
             <title>{r.name}</title>
           </path>
@@ -127,7 +63,7 @@ function RoomTabs({ layout, room, onPick }: { layout: UnitLayout; room: number; 
   }, [room]);
   return (
     <div className="flex max-w-full gap-1 overflow-x-auto px-1 [scrollbar-width:none]">
-      {layout.rooms.map((r, i) => (
+      {spacesOf(layout).map((r, i) => (
         <button
           key={i}
           ref={i === room ? active : undefined}
@@ -152,7 +88,6 @@ const Compass = ({ heading }: { heading: number }) => (
 /** S4 — standing inside the home, room by room. */
 export function WalkPage() {
   const { room: slug } = useParams();
-  const [params] = useSearchParams();
   const navigate = useNavigate();
   const phone = useMedia('(max-width: 767px)');
   const { unit, tower, layout, query, edges } = useHome();
@@ -160,31 +95,24 @@ export function WalkPage() {
   const index = slugs.indexOf(slug ?? '');
   const [via, setVia] = useState<number | null>(null);
   const [heading, setHeading] = useState(0);
-  const [light, setLight] = useState(() => lightIndex(params.get('light')));
-  const [settledLight, setSettledLight] = useState(() => lightIndex(params.get('light')));
   const [copied, setCopied] = useState(false);
 
-  const lightQ = Math.round(settledLight) === 1 ? '' : `&light=${LIGHTS[Math.round(settledLight)].toLowerCase()}`;
   const to = useCallback(
     (i: number, yaw: number | null) => {
       if (!unit) return;
       setVia(yaw);
-      navigate(`/unit/${unit.id}/walk/${slugs[i]}?${query}${lightQ}`, { replace: true });
+      navigate(`/unit/${unit.id}/walk/${slugs[i]}?${query}`, { replace: true });
     },
-    [unit, slugs, query, lightQ, navigate],
+    [unit, slugs, query, navigate],
   );
   const onGo = useCallback((i: number, yaw: number) => to(i, yaw), [to]);
   const jump = (i: number) => to(i, null);
-  const settle = (v: number) => {
-    setSettledLight(v);
-    const name = LIGHTS[Math.round(v)].toLowerCase();
-    if (unit) navigate(`/unit/${unit.id}/walk/${slug}?${query}${Math.round(v) === 1 ? '' : `&light=${name}`}`, { replace: true });
-  };
 
   if (!unit || !tower || !layout) return <Navigate to="/" replace />;
   if (index < 0) return <Navigate to={`/unit/${unit.id}?${query}`} replace />;
 
-  const room = layout.rooms[index];
+  const room = spacesOf(layout)[index];
+  const outlook = outlookFor(unit.floorNumber);
   const exit = () => navigate(`/unit/${unit.id}?${query}`);
   const share = async () => {
     try {
@@ -207,7 +135,7 @@ export function WalkPage() {
         </div>
       }
     >
-      <Panorama layout={layout} edges={edges} room={index} via={via} light={light} onGo={onGo} onHeading={setHeading} compact={phone} />
+      <Panorama layout={layout} edges={edges} room={index} floor={unit.floorNumber} via={via} light={AFTERNOON} onGo={onGo} onHeading={setHeading} compact={phone} />
     </Suspense>
   );
 
@@ -220,6 +148,7 @@ export function WalkPage() {
       </motion.p>
       <p className="truncate text-[11px] text-white/65 tabular-nums">
         Home {unit.id} · {tower.name} · Floor {unit.floorNumber} · {roomSize(room)}
+        <span className="text-brass-300"> · {outlook.name} view</span>
       </p>
     </div>
   );
@@ -239,9 +168,6 @@ export function WalkPage() {
           </div>
         </div>
         <div className="absolute inset-x-0 bottom-0 space-y-2 p-2" style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
-          <div className="glass-strong rounded-2xl px-4 py-3">
-            <LightSlider value={light} onChange={setLight} onDone={settle} compact />
-          </div>
           <div className="glass-strong rounded-2xl py-1">
             <RoomTabs layout={layout} room={index} onPick={jump} />
           </div>
@@ -303,9 +229,6 @@ export function WalkPage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, delay: 0.4, ease: EASE }}
       >
-        <div className="glass-strong shrink-0 rounded-2xl px-4 py-3">
-          <LightSlider value={light} onChange={setLight} onDone={settle} />
-        </div>
         <div className="flex min-w-0 flex-1 justify-center">
           <div className="glass-strong max-w-full rounded-2xl py-1">
             <RoomTabs layout={layout} room={index} onPick={jump} />

@@ -55,8 +55,8 @@ export interface PlanUnit {
   /** Balconies and terraces, outside the slab. */
   outdoor: PlanRoom[];
   openings: PlanOpening[];
-  /** Where the home's marker sits. */
-  badge: { x: number; y: number };
+  /** Where the home's name sits, and the room (index into rooms) it sits in. */
+  badge: { x: number; y: number; room: number };
   /** The home's layout as placed (mirrored if need be), in feet. */
   layout: UnitLayout;
 }
@@ -91,15 +91,20 @@ function build(project: Project, plateId: string): FloorDrawing {
       return { ...bounds(poly), name: r.name, kind: finish(r.kind), type: r.kind, poly, windows: windowSides(layout, r), plain: isRect(r.outline) };
     };
     const rooms = layout.rooms.map(room);
-    const foyer = layout.rooms.find((r) => r.kind === 'foyer') ?? layout.rooms[0];
-    const [bx, by] = toSheet(innerPoint(foyer.outline), o);
+    // The home's name sits in its living room, the largest open space.
+    const area = (r: LayoutRoom) => {
+      const b = bounds(r.outline);
+      return b.w * b.h;
+    };
+    const host = layout.rooms.filter((r) => r.kind === 'living').sort((a, b) => area(b) - area(a))[0] ?? layout.rooms[0];
+    const [bx, by] = toSheet(innerPoint(host.outline), o);
     return {
       code: slot.code,
       rect: box({ x: p.x, y: p.y, w: layout.size[0], h: layout.size[1] }),
       rooms,
       outdoor: layout.outdoor.map(room),
       openings: layout.openings.map((op) => ({ kind: op.kind, a: toSheet(op.a, o), b: toSheet(op.b, o) })),
-      badge: { x: bx, y: by },
+      badge: { x: bx, y: by, room: layout.rooms.indexOf(host) },
       layout,
     };
   });

@@ -425,29 +425,29 @@ export function Marker({
   onHover: (c: string | null) => void;
   onPick: (h: Home) => void;
 }) {
-  const size = small ? 26 : 40;
   return (
     <button
       aria-label={`Home ${h.id}, ${h.type.name}, ${STATUS_LABEL[h.status]}`}
       onPointerEnter={(e) => e.pointerType === 'mouse' && onHover(h.slotCode)}
       onPointerLeave={(e) => e.pointerType === 'mouse' && onHover(null)}
       onClick={() => onPick(h)}
-      className="absolute transition-[transform,opacity] duration-300"
-      style={{ transform: `translate(-50%,-50%) scale(${on ? 1.14 : 1})`, opacity: dim ? 0.45 : 1 }}
+      className="absolute flex flex-col items-center text-center leading-none whitespace-nowrap transition-[transform,opacity] duration-300"
+      style={{ transform: `translate(-50%,-50%) scale(${on ? 1.06 : 1})`, opacity: dim ? 0.4 : 1, textShadow: '0 1px 8px rgba(5,10,22,.65)' }}
     >
-      <span
-        className="grid place-items-center rounded-full font-display text-white"
-        style={{
-          width: size,
-          height: size,
-          fontSize: small ? 12 : 17,
-          background: 'radial-gradient(circle at 35% 30%, #23304b, #0d1424)',
-          boxShadow: `0 0 0 ${small ? 2 : 2.5}px ${on ? '#f0cf96' : RING[h.status]}, 0 0 0 ${small ? 3.5 : 5}px rgba(13,20,36,.55), 0 10px 20px -8px rgba(0,0,0,.7)`,
-        }}
-      >
+      <span className={`font-display font-light transition-colors duration-300 ${on ? 'text-brass-300' : 'text-white'}`} style={{ fontSize: small ? 17 : 30 }}>
         {h.slotCode}
       </span>
-      {!small && <span className="absolute top-full left-1/2 mt-2 h-1 w-6 -translate-x-1/2 rounded-full" style={{ background: RING[h.status] }} />}
+      {small ? (
+        <span className="mt-1 h-[3px] w-3.5 rounded-full" style={{ background: RING[h.status] }} />
+      ) : (
+        <>
+          <span className="mt-1.5 text-[10px] font-medium text-white/80">{h.type.name}</span>
+          <span className="mt-1 text-[9.5px] text-white/60 tabular-nums">{formatArea(h.type.carpetArea)}</span>
+          <span className="mt-1.5 text-[8.5px] font-bold tracking-[0.2em] uppercase" style={{ color: RING[h.status] }}>
+            {STATUS_LABEL[h.status]}
+          </span>
+        </>
+      )}
     </button>
   );
 }
