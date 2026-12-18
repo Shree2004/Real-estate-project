@@ -34,7 +34,7 @@ The towers come from the developer's render (an artist's impression, noted in th
   - `fg.webp`: trees, clubhouse and road as in the render, widened sideways with trees only; `fg-lights.webp`: its lights at night
   - `manifest.json`: placement of the layers
 - **Re-bake the layers:**
-  1. Put the render at `apps/web/.asset-src/hero/premium.webp`. This folder is git-ignored.
+  1. The render is kept at `apps/web/.asset-src/hero/premium.webp` (replace it to bake a new one).
   2. Run `python apps/web/scripts/bake_hero.py` (needs Pillow and NumPy).
 
   The tower edges, roof lines, tree line, sun and lamp positions are measured constants at the top of the script.

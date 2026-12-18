@@ -1,7 +1,7 @@
 """
 Bakes the hero render into depth layers for the tower screen.
 
-Source: apps/web/.asset-src/hero/premium.webp (git-ignored), 1122 x 1402.
+Source: apps/web/.asset-src/hero/premium.webp, 1122 x 1402.
 Output: apps/web/public/assets/hero/
   sky.webp             sky, hills and distant city; towers and near trees painted out; widened sideways
   tower-a.webp         Tower A cut out (RGBA)
