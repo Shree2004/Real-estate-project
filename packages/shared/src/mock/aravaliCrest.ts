@@ -19,7 +19,7 @@ function mulberry32(seed: number) {
 
 /**
  * Two towers from the developer's render. Tower A has 42 floors, Tower B 32, every one the
- * typical floor from the builder's plan: two 3 BHKs and a 2 BHK round a central core.
+ * typical floor from the builder's plan: two 3 BHKs over the core and a 2 BHK below it.
  * The crowns above the top floors are sky lounges, not homes.
  */
 // Site plan in tower widths. B stands beside A, as far from the first camera as A is,
@@ -65,15 +65,16 @@ const elevations: Record<string, TowerElevation> = {
 };
 
 const unitTypes = [
-  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 1098, layout: LAYOUT_3BHK },
-  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 812, layout: LAYOUT_2BHK },
+  // Carpet area: the rooms of the traced plan, balcony not counted.
+  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 855, layout: LAYOUT_3BHK },
+  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 786, layout: LAYOUT_2BHK },
 ];
 
-// Homes 01 and 03 either side of the core, 02 below it, as numbered on the plan.
+// Homes 01 and 03 side by side over the core, 02 below the lift lobby.
 const typicalSlots: FloorSlot[] = [
   { code: '01', wing: 0, unitTypeId: 'ut-3bhk', side: 'Ridge side', facing: 'West', place: { x: 0, y: 0 } },
-  { code: '02', wing: 0, unitTypeId: 'ut-2bhk', side: 'Garden side', facing: 'South', place: { x: 34.75, y: 33.5 } },
-  { code: '03', wing: 0, unitTypeId: 'ut-3bhk', side: 'City side', facing: 'East', place: { x: 68, y: 0, mirrorX: true } },
+  { code: '02', wing: 0, unitTypeId: 'ut-2bhk', side: 'Garden side', facing: 'South', place: { x: 40, y: 39.5, mirrorX: true, mirrorY: true } },
+  { code: '03', wing: 0, unitTypeId: 'ut-3bhk', side: 'City side', facing: 'East', place: { x: 58, y: 0, mirrorX: true } },
 ];
 
 const floorPlates: FloorPlate[] = [{ id: 'fp-typical', name: 'Typical floor', slots: typicalSlots, layout: PLATE_LAYOUT }];
@@ -115,6 +116,25 @@ export const aravaliCrest: Project = {
   city: 'Gurugram',
   reraNo: 'DEMO-RERA-0000 (placeholder)',
   contact: { phone: '+91 00000 00000', whatsapp: '+91 00000 00000' },
+  // Sample: a fictional site on the Golf Course Extension, with typical drive times.
+  location: {
+    address: 'Sector 65, Golf Course Extension Road, Gurugram',
+    nearby: [
+      { name: 'Golf Course Extension Road', kind: 'Road', minutes: 2 },
+      { name: 'Sector 55–56 Rapid Metro', kind: 'Metro', minutes: 10 },
+      { name: 'Cyber City', kind: 'Offices', minutes: 22 },
+      { name: 'Artemis Hospital', kind: 'Hospital', minutes: 12 },
+      { name: 'Pathways School', kind: 'School', minutes: 15 },
+      { name: 'Ambience Mall', kind: 'Shopping', minutes: 25 },
+      { name: 'IGI Airport T3', kind: 'Airport', minutes: 40 },
+    ],
+  },
+  amenities: [
+    { group: 'Clubhouse', items: ['Banquet hall', 'Indoor games', 'Library and co-working', 'Café'] },
+    { group: 'Wellness', items: ['Temperature-controlled pool', 'Gym', 'Yoga deck', 'Spa'] },
+    { group: 'Outdoors', items: ['Central park', 'Jogging track', 'Kids’ play area', 'Tennis court'] },
+    { group: 'Everyday', items: ['24×7 security', 'Power backup', 'EV charging', 'Visitor parking'] },
+  ],
   branding: { wordmark: 'Realtors Group', monogram: 'RG', accent: '#c4a374' },
   towers,
   // Camera stops: looking at Tower A, then turned a little to the right to Tower B.

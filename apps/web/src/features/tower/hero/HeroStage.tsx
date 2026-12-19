@@ -252,6 +252,9 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     hover: { s: 1, O: [0, 0] as Point },
     /** Whether the layers are currently promoted for movement (will-change). */
     composited: false,
+    /** The scale the layers were last painted at; frames left with promotion off to repaint sharp. */
+    paintedScale: 1,
+    repaint: 0,
   });
   /** Centre of the hovered floor on the stage, or null; the animation loop leans in on it. */
   const hoverAt = useRef<Point | null>(null);
@@ -373,13 +376,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       a.p = p;
 
       // Pan between towers. It holds the last pose until the page has made the new view active.
-      let tt = -1;
       let pan = panRef.current(viewIdxRef.current);
       let swing = 0;
       if (a.turn) {
         const tr = a.turn;
         const t = Math.min(1, (now - tr.t0) / (tr.dur * 1000));
-        tt = t;
         const e = t * t * t * (t * (6 * t - 15) + 10);
         const p0 = panRef.current(tr.from);
         const p1 = panRef.current(tr.to);
@@ -393,17 +394,16 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           }
           if (viewIdxRef.current === tr.to) {
             a.turn = null;
-            tt = -1;
             setTurning(false);
           }
         }
       }
       towers.forEach((t) => {
         const node = instRefs.current[t.id];
-        if (node) node.style.transform = `translate(${(((manifest.towers[t.id]?.offset ?? 0) - pan) * lay.F).toFixed(1)}px,0)`;
+        if (node) node.style.transform = `translate3d(${(((manifest.towers[t.id]?.offset ?? 0) - pan) * lay.F).toFixed(1)}px,0,0)`;
       });
-      if (fgSetRef.current) fgSetRef.current.style.transform = `translate(${((-pan - swing * TURN_DEPTH.fg) * lay.F).toFixed(1)}px,0)`;
-      if (skyRef.current) skyRef.current.style.transform = `translate(${((-pan - swing * TURN_DEPTH.sky) * lay.F).toFixed(1)}px,0)`;
+      if (fgSetRef.current) fgSetRef.current.style.transform = `translate3d(${((-pan - swing * TURN_DEPTH.fg) * lay.F).toFixed(1)}px,0,0)`;
+      if (skyRef.current) skyRef.current.style.transform = `translate3d(${((-pan - swing * TURN_DEPTH.sky) * lay.F).toFixed(1)}px,0,0)`;
 
       // Intro settle.
       let q = 0;
@@ -426,12 +426,21 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       }
       hv.s += (lean - hv.s) * 0.08;
       if (Math.abs(hv.s - lean) < 0.0005) hv.s = lean;
-      // Layers are composited only while they move. Once still, the browser paints them again at
-      // their real size, so the towers stay sharp when zoomed in on a floor.
-      const promote = Boolean(a.zoom || a.turn || a.intro.active || hv.s !== lean);
+      // Layers stay composited, so the parallax drift and the pan between towers only move
+      // painted images (no repaint each frame). A composited layer keeps the sharpness it was
+      // painted at, so once a lean-in or zoom settles at a new scale, promotion is dropped for a
+      // couple of frames and the browser paints the towers again at their real size.
+      const scaling = Boolean(a.zoom || a.intro.active || hv.s !== lean);
+      if (!scaling && Math.abs(hv.s - a.paintedScale) > 0.001) {
+        a.paintedScale = hv.s;
+        a.repaint = 2;
+      }
+      const promote = scaling || a.repaint === 0;
+      if (a.repaint > 0) a.repaint--;
       if (promote !== a.composited) {
         a.composited = promote;
-        for (const n of Object.values(layerRefs.current)) if (n) n.style.willChange = promote ? 'transform' : 'auto';
+        const panned = [...Object.values(layerRefs.current), ...Object.values(instRefs.current), skyRef.current, fgSetRef.current];
+        for (const n of panned) if (n) n.style.willChange = promote ? 'transform' : 'auto';
       }
       // The floor card keeps its own size while the view leans in.
       overlayRef.current?.style.setProperty('--unlean', (1 / hv.s).toFixed(4));
@@ -454,7 +463,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         if (name === 'building' && overlayRef.current) overlayRef.current.style.transform = node.style.transform;
         if (name === 'fg') {
           node.style.opacity = String(1 - smooth(0.08, 0.5, p));
-          node.style.filter = p > 0.01 ? `blur(${(p * 18).toFixed(1)}px)` : tt >= 0 && !reduced ? `blur(${(Math.sin(Math.PI * tt) * 2).toFixed(1)}px)` : '';
+          node.style.filter = p > 0.01 ? `blur(${(p * 18).toFixed(1)}px)` : '';
         }
       }
       if (dimRef.current) dimRef.current.style.opacity = String(smooth(0, 0.55, p) * 0.6);
@@ -693,6 +702,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
             ...frameStyle,
             zIndex: 5000,
             pointerEvents: 'none',
+            willChange: 'transform',
             overflow: 'visible',
           }}
         >

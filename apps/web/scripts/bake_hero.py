@@ -15,6 +15,11 @@ Output: apps/web/public/assets/hero/
 
 Coordinates below are source pixels. The top CROP rows of plain sky are dropped so the frame is
 square; frame px = source px with y - CROP. Run:  python apps/web/scripts/bake_hero.py
+
+Sharpness: masks and colours are worked out on the render as shot. premium@2x.webp is the same
+render upscaled 4x with Real-ESRGAN (realesrgan-x4plus) and brought down to 2x with Lanczos; where
+a layer shows the render's own pixels, its fine detail comes from that file instead of a plain
+Lanczos enlargement. Without the file the bake falls back to Lanczos + unsharp mask.
 """
 
 import json
@@ -25,6 +30,7 @@ from PIL import Image, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, '.asset-src', 'hero', 'premium.webp')
+SRC_HI = os.path.join(ROOT, '.asset-src', 'hero', 'premium@2x.webp')  # AI upscale, K times SRC
 OUT = os.path.join(ROOT, 'public', 'assets', 'hero')
 
 CROP = 280  # rows of sky dropped from the top
@@ -120,10 +126,41 @@ def mirror_index(t, period):
     return np.where(t < period, t, 2 * period - 1 - t)
 
 
-def save_rgba(name, rgb, alpha, scale=K, q=88):
+def up_rgb(rgb):
+    """A source-px image at bake scale, as the bake has always enlarged it."""
     im = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
+    im = im.resize((rgb.shape[1] * K, rgb.shape[0] * K), Image.LANCZOS)
+    return np.asarray(im.filter(ImageFilter.UnsharpMask(radius=1.4, percent=45, threshold=2)), dtype=np.float32)
+
+
+def up_mask(m):
+    im = Image.fromarray(np.asarray(m, dtype=np.float32))  # mode F
+    return np.asarray(im.resize((m.shape[1] * K, m.shape[0] * K), Image.BILINEAR), dtype=np.float32)
+
+
+def with_detail(rgb, base, base_hi, wt, cols=None):
+    """
+    `rgb` at bake scale, plus the fine detail of the AI upscale where weight `wt` says the layer
+    shows `base` (the render's own pixels): base_hi minus base as plainly enlarged. `cols`: the
+    columns of rgb that base covers (a widened layer keeps its margins as they were).
+    """
+    out = up_rgb(rgb)
+    if base_hi is None:
+        return out
+    a, b = (0, rgb.shape[1]) if cols is None else cols
+    det = (base_hi - up_rgb(base)) * up_mask(wt)[..., None]
+    out[:, a * K : b * K] += det
+    return out
+
+
+def save_rgba(name, rgb, alpha, scale=K, q=88, hi=None):
+    """hi: the layer already at bake scale (sharpened from the AI upscale); else rgb is enlarged."""
     size = (rgb.shape[1] * scale, rgb.shape[0] * scale)
-    im = im.resize(size, Image.LANCZOS).filter(ImageFilter.UnsharpMask(radius=1.4, percent=45, threshold=2))
+    if hi is not None:
+        assert hi.shape[:2] == (size[1], size[0]), (hi.shape, size)
+        im = Image.fromarray(np.clip(hi, 0, 255).astype(np.uint8))
+    else:
+        im = Image.fromarray(up_rgb(rgb).clip(0, 255).astype(np.uint8))
     if alpha is None:
         out = im.convert('RGB')
     else:
@@ -255,13 +292,18 @@ def day_sky(sky, ridge_rows):
     land = smooth(ridge - 8, ridge + 4, ys)[..., None]
     # Distance haze over the hills and city.
     hazed = sky * 0.72 + np.array([200, 216, 232]) * 0.28
-    return clouds * (1 - land) + hazed * land
+    return clouds * (1 - land) + hazed * land, land[..., 0] * 0.72  # how much of the render shows
 
 
 def main():
     src = np.asarray(Image.open(SRC).convert('RGB'), dtype=float)
     assert src.shape[1] == N, src.shape
     H = src.shape[0]
+    src_hi = None
+    if os.path.exists(SRC_HI):
+        src_hi = np.asarray(Image.open(SRC_HI).convert('RGB'), dtype=np.float32)
+        assert src_hi.shape[:2] == (H * K, N * K), src_hi.shape
+        print('detail from', os.path.basename(SRC_HI))
     L = lum(src)
     ys = np.arange(H)[:, None]
     xs = np.arange(N)[None, :]
@@ -326,7 +368,13 @@ def main():
     warm_all = smooth(0.3, 0.5, (src[..., 0] - src[..., 2]) / np.maximum(src[..., 0], 1))
     lit_all = warm_all * smooth(120, 200, L) * np.maximum(towers_any > 0.5, ys >= TREE_TOP)
     day = day_grade(src, lit_all, tree)
+    day_hi = None
+    if src_hi is not None:
+        day_hi = day_grade(src_hi, up_mask(lit_all), up_mask(tree)).astype(np.float32)
     print('day grade')
+
+    def hi_crop(img, y0, x0=0, x1=N):
+        return None if img is None else img[y0 * K :, x0 * K : x1 * K]
 
     # ---------- towers ----------
     tower_rects = {}
@@ -340,15 +388,21 @@ def main():
         wt = ((mm > 0.5) & (hidden < 0.3)).astype(float)
         filled = push_pull(crop, wt)
         rgb = np.where(wt[..., None] > 0, crop, filled)
-        save_rgba(f'{tid}.webp', rgb, mm)
+        save_rgba(f'{tid}.webp', rgb, mm, hi=with_detail(rgb, crop, hi_crop(src_hi, ytop, xa, xb), wt))
         crop_d = day[ytop:, xa:xb]
-        save_rgba(f'{tid}-day.webp', np.where(wt[..., None] > 0, crop_d, push_pull(crop_d, wt)), mm)
+        rgb_d = np.where(wt[..., None] > 0, crop_d, push_pull(crop_d, wt))
+        save_rgba(f'{tid}-day.webp', rgb_d, mm, hi=with_detail(rgb_d, crop_d, hi_crop(day_hi, ytop, xa, xb), wt))
+
         # Night: the windows already lit in the render, nothing else.
-        warm = smooth(0.3, 0.5, (crop[..., 0] - crop[..., 2]) / np.maximum(crop[..., 0], 1))
-        bright = smooth(120, 200, lum(crop))
-        lit = warm * bright * (mm > 0.5) * (hidden < 0.5)
-        glow = np.clip(crop * (0.45 + 0.75 * lit[..., None]) * lit[..., None] * 1.2, 0, 255)
-        save_rgba(f'{tid}-lights.webp', glow, None, q=80)
+        def lights(c, inside, behind):
+            warm = smooth(0.3, 0.5, (c[..., 0] - c[..., 2]) / np.maximum(c[..., 0], 1))
+            bright = smooth(120, 200, lum(c))
+            lit = warm * bright * (inside > 0.5) * (behind < 0.5)
+            return np.clip(c * (0.45 + 0.75 * lit[..., None]) * lit[..., None] * 1.2, 0, 255)
+
+        glow = lights(crop, mm, hidden)
+        glow_hi = None if src_hi is None else lights(hi_crop(src_hi, ytop, xa, xb), up_mask(mm), up_mask(hidden))
+        save_rgba(f'{tid}-lights.webp', glow, None, q=80, hi=glow_hi)
         y0 = ytop - CROP
         tower_rects[tid] = {
             'x': (xa + t['shift']) / N,
@@ -389,10 +443,14 @@ def main():
         wide_a[:, m : m + N] = fg_a
         return wide, wide_a
 
+    m_fg = round(N * MARGIN)
+    fg_shown = (fg[fy:] > 0.5).astype(float)  # the band's middle shows the render where solid
     wide_d, wide_da = fg_band(day[fy:])
-    save_rgba('fg-day.webp', wide_d, wide_da, q=82)
+    save_rgba('fg-day.webp', wide_d, wide_da, q=82,
+              hi=with_detail(wide_d, day[fy:], hi_crop(day_hi, fy), fg_shown, (m_fg, m_fg + N)))
     wide, wide_a = fg_band(src[fy:])
-    save_rgba('fg.webp', wide, wide_a, q=82)
+    save_rgba('fg.webp', wide, wide_a, q=82,
+              hi=with_detail(wide, src[fy:], hi_crop(src_hi, fy), fg_shown, (m_fg, m_fg + N)))
     warm = smooth(0.32, 0.55, (wide[..., 0] - wide[..., 2]) / np.maximum(wide[..., 0], 1))
     bright = smooth(150, 215, lum(wide))
     lit = warm * bright * wide_a
@@ -456,12 +514,17 @@ def main():
         sky = sky[CROP:]
         return sky
 
-    sky_d = day_sky(sky_band(day), (RIDGE_LEFT - CROP, RIDGE_RIGHT - CROP))
+    # Detail only where the sky layer still shows the render (not inside the painted-out holes).
+    open_sky = 1 - morph(hole.astype(float), 2, True)[CROP:]
+    m_sky = round(N * MARGIN)
+    sky_d, land_d = day_sky(sky_band(day), (RIDGE_LEFT - CROP, RIDGE_RIGHT - CROP))
     wide_d, _ = widen(sky_d, RIDGE_LEFT - CROP, RIDGE_RIGHT - CROP)
-    save_rgba('sky-day.webp', wide_d, None, q=86)
+    save_rgba('sky-day.webp', wide_d, None, q=86,
+              hi=with_detail(wide_d, day[CROP:], hi_crop(day_hi, CROP), open_sky * land_d, (m_sky, m_sky + N)))
     sky = sky_band(src)
     wide, _ = widen(sky, RIDGE_LEFT - CROP, RIDGE_RIGHT - CROP)
-    save_rgba('sky.webp', wide, None, q=86)
+    save_rgba('sky.webp', wide, None, q=86,
+              hi=with_detail(wide, src[CROP:], hi_crop(src_hi, CROP), open_sky, (m_sky, m_sky + N)))
 
     manifest = {
         'frame': N * K,

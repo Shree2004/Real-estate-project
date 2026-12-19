@@ -219,7 +219,7 @@ export const PlanArt = memo(function PlanArt({
       {/* Balconies outside, then each home in its colour. */}
       {units.flatMap((u) => u.outdoor.map((b, i) => <path key={`${u.code}${i}`} d={pathOf(b.poly)} fill={BALCONY} stroke={RAIL} strokeWidth={1.4} />))}
       {units.map((u) => (
-        <R key={u.code} box={u.rect} fill={fillOf(u)} />
+        <path key={u.code} d={pathOf(u.outline)} fill={fillOf(u)} />
       ))}
       <Core drawing={drawing} compact={compact} />
 
@@ -227,7 +227,7 @@ export const PlanArt = memo(function PlanArt({
       <g fill="none" stroke={WALL} strokeLinejoin="miter">
         {units.flatMap((u) => u.rooms.map((room, i) => <path key={`${u.code}${i}`} d={pathOf(room.poly)} strokeWidth={T_ROOM} />))}
         {units.map((u) => (
-          <R key={u.code} box={u.rect} strokeWidth={T_UNIT} />
+          <path key={u.code} d={pathOf(u.outline)} strokeWidth={T_UNIT} />
         ))}
         <R box={drawing.coreBox} strokeWidth={T_UNIT} />
         {drawing.core
@@ -289,10 +289,10 @@ export function PlanOverlay({
         </filter>
       </defs>
       {drawing.units.map((u) => {
-        const r = u.rect;
         const off = dimmed.has(u.code);
         const on = active === u.code;
-        const extent = [r, ...u.outdoor];
+        const extent = [u.outline, ...u.outdoor.map((b) => b.poly)];
+        const home = pathOf(u.outline);
         return (
           <g
             key={u.code}
@@ -303,14 +303,14 @@ export function PlanOverlay({
           >
             {extent.map((x, i) => (
               <g key={i}>
-                <rect x={x.x} y={x.y} width={x.w} height={x.h} fill="#070d1c" style={{ opacity: off ? 0.62 : 0, transition: 'opacity .3s ease' }} />
-                <rect x={x.x} y={x.y} width={x.w} height={x.h} fill="#e4ecf7" style={{ opacity: on ? 0.2 : 0, transition: 'opacity .25s ease' }} />
+                <path d={pathOf(x)} fill="#070d1c" style={{ opacity: off ? 0.62 : 0, transition: 'opacity .3s ease' }} />
+                <path d={pathOf(x)} fill="#e4ecf7" style={{ opacity: on ? 0.2 : 0, transition: 'opacity .25s ease' }} />
               </g>
             ))}
-            <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="transparent" />
+            <path d={home} fill="transparent" />
             <g style={{ opacity: on ? 1 : 0, transition: 'opacity .25s ease' }} pointerEvents="none">
-              <rect x={r.x - 2} y={r.y - 2} width={r.w + 4} height={r.h + 4} rx={4} fill="none" stroke={BRASS} strokeWidth={10} opacity={0.4} filter="url(#fp-glow)" />
-              <rect x={r.x - 2} y={r.y - 2} width={r.w + 4} height={r.h + 4} rx={4} fill="none" stroke={BRASS} strokeWidth={2.5} />
+              <path d={home} fill="none" stroke={BRASS} strokeWidth={10} strokeLinejoin="round" opacity={0.4} filter="url(#fp-glow)" />
+              <path d={home} fill="none" stroke={BRASS} strokeWidth={2.5} strokeLinejoin="round" />
             </g>
           </g>
         );

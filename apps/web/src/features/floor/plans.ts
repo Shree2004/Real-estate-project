@@ -3,6 +3,7 @@ import {
   innerPoint,
   isRect,
   mirrorLayout,
+  unionOutline,
   windowSides,
   type Box,
   type CorePart,
@@ -52,6 +53,8 @@ export interface PlanUnit {
   /** Slot code on the floor plate (A, B, P1…). */
   code: string;
   rect: Rect;
+  /** The home's outline (its rooms joined), in plan units. */
+  outline: Pt[];
   rooms: PlanRoom[];
   /** Balconies and terraces, outside the slab. */
   outdoor: PlanRoom[];
@@ -110,6 +113,7 @@ function build(project: Project, plateId: string): FloorDrawing {
     return {
       code: slot.code,
       rect: box({ x: p.x, y: p.y, w: layout.size[0], h: layout.size[1] }),
+      outline: (unionOutline(layout.rooms.map((r) => r.outline))[0] ?? []).map((q) => toSheet(q, o)),
       rooms,
       outdoor: layout.outdoor.map(room),
       openings: layout.openings.map((op) => ({ kind: op.kind, a: toSheet(op.a, o), b: toSheet(op.b, o) })),
@@ -125,7 +129,18 @@ function build(project: Project, plateId: string): FloorDrawing {
     width: PW * SCALE + MARGIN[0] * 2,
     height: PH * SCALE + MARGIN[1] * 2,
     plate: box({ x: 0, y: 0, w: PW, h: PH }),
-    slab: (pl.outline ?? [[0, 0], [PW, 0], [PW, PH], [0, PH]]).map((q) => toSheet(q)),
+    // The slab follows the homes, the core and the lobby, unless the plate gives its outline.
+    slab: (
+      pl.outline ??
+      unionOutline([
+        ...plate.slots.map((slot) => {
+          const p = slot.place ?? { x: 0, y: 0 };
+          const l = mirrorLayout(project.unitTypes.find((t) => t.id === slot.unitTypeId)!.layout!, !!p.mirrorX, !!p.mirrorY);
+          return unionOutline(l.rooms.map((r) => r.outline))[0].map(([x, y]) => [x + p.x, y + p.y] as Pt);
+        }),
+        ...pl.core.map((c) => [[c.box.x, c.box.y], [c.box.x + c.box.w, c.box.y], [c.box.x + c.box.w, c.box.y + c.box.h], [c.box.x, c.box.y + c.box.h]] as Pt[]),
+      ])[0]
+    ).map((q) => toSheet(q)),
     units,
     core,
     coreBox: box(bounds(corePts)),

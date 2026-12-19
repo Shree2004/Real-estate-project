@@ -366,7 +366,8 @@ function Home({
   const furniture = useMemo(() => all.map((r) => furnish(r, layout, isRect(r.outline))), [all, layout]);
   const floors = useMemo(() => all.map((r) => new THREE.ShapeGeometry(shapeOf(r.outline, W, H))), [all, W, H]);
   const mats = floorMaterials();
-  const slabs = useMemo(() => [{ x: 0, y: 0, w: W, h: H }, ...layout.outdoor.map((r) => bounds(r.outline))], [layout, W, H]);
+  // Under each room (so the steps in the home's outline stay open) and each balcony.
+  const slabs = useMemo(() => all.map((r) => bounds(r.outline)), [all]);
   const pick = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
     const p = toPlan(layout, e.point.x, e.point.z);
     const i = all.findIndex((r) => contains(r.outline, p));
@@ -404,7 +405,7 @@ function Home({
     >
       {/* Slab under the home and its balconies. */}
       {slabs.map((b, i) => (
-        <mesh key={i} geometry={BOX} material={SLAB_MAT} position={[b.x + b.w / 2 - W / 2, -0.8, b.y + b.h / 2 - H / 2]} scale={[b.w + (i ? 0 : 0.9), 0.8, b.h + (i ? 0 : 0.9)]} receiveShadow castShadow />
+        <mesh key={i} geometry={BOX} material={SLAB_MAT} position={[b.x + b.w / 2 - W / 2, -0.8, b.y + b.h / 2 - H / 2]} scale={[b.w + (i < layout.rooms.length ? 0.9 : 0), 0.8, b.h + (i < layout.rooms.length ? 0.9 : 0)]} receiveShadow castShadow />
       ))}
       {/* Floors. */}
       {all.map((r, i) => (

@@ -146,8 +146,85 @@ export function innerPoint(pts: Pt[]): Pt {
   return best;
 }
 
-/** Whether an outline is a plain rectangle. */
-export const isRect = (pts: Pt[]) => pts.length === 4 && Math.abs(area(pts) - bounds(pts).w * bounds(pts).h) < 0.01;
+/** Whether an outline is a plain rectangle (extra corners along a side are allowed). */
+export const isRect = (pts: Pt[]) => pts.length >= 4 && Math.abs(area(pts) - bounds(pts).w * bounds(pts).h) < 0.01;
+
+/** Axis-aligned outlines cut into a grid of cells on their own corner lines; which cells are inside. */
+function cells(polys: Pt[][]) {
+  const xs = [...new Set(polys.flatMap((p) => p.map((q) => q[0])))].sort((a, b) => a - b);
+  const ys = [...new Set(polys.flatMap((p) => p.map((q) => q[1])))].sort((a, b) => a - b);
+  const fill = ys.slice(1).map((_, j) =>
+    xs.slice(1).map((_, i) => {
+      const c: Pt = [(xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2];
+      return polys.some((p) => contains(p, c));
+    }),
+  );
+  const on = (i: number, j: number) => j >= 0 && j < fill.length && i >= 0 && i < (fill[0]?.length ?? 0) && fill[j][i];
+  return { xs, ys, on };
+}
+
+/** The largest rectangle inside an outline (the whole of it for a rectangle; the main body of an L). */
+export function mainRect(pts: Pt[]): Box {
+  if (isRect(pts)) return bounds(pts);
+  const { xs, ys, on } = cells([pts]);
+  let best: Box = bounds(pts);
+  let bestA = -1;
+  for (let i0 = 0; i0 < xs.length - 1; i0++)
+    for (let i1 = i0; i1 < xs.length - 1; i1++)
+      for (let j0 = 0; j0 < ys.length - 1; j0++)
+        for (let j1 = j0; j1 < ys.length - 1; j1++) {
+          const a = (xs[i1 + 1] - xs[i0]) * (ys[j1 + 1] - ys[j0]);
+          if (a <= bestA) continue;
+          let full = true;
+          for (let i = i0; i <= i1 && full; i++) for (let j = j0; j <= j1 && full; j++) full = on(i, j);
+          if (full) {
+            bestA = a;
+            best = { x: xs[i0], y: ys[j0], w: xs[i1 + 1] - xs[i0], h: ys[j1 + 1] - ys[j0] };
+          }
+        }
+  return best;
+}
+
+/**
+ * The outline of several axis-aligned outlines joined (a home from its rooms), as closed loops
+ * running clockwise on the plan (y down). A home in one piece gives one loop.
+ */
+export function unionOutline(polys: Pt[][]): Pt[][] {
+  const { xs, ys, on } = cells(polys);
+  const key = (p: Pt) => `${p[0]},${p[1]}`;
+  const from = new Map<string, Pt[][]>();
+  const push = (a: Pt, b: Pt) => from.set(key(a), [...(from.get(key(a)) ?? []), [a, b]]);
+  for (let j = 0; j < ys.length - 1; j++)
+    for (let i = 0; i < xs.length - 1; i++) {
+      if (!on(i, j)) continue;
+      const [x0, x1, y0, y1] = [xs[i], xs[i + 1], ys[j], ys[j + 1]];
+      if (!on(i, j - 1)) push([x0, y0], [x1, y0]);
+      if (!on(i + 1, j)) push([x1, y0], [x1, y1]);
+      if (!on(i, j + 1)) push([x1, y1], [x0, y1]);
+      if (!on(i - 1, j)) push([x0, y1], [x0, y0]);
+    }
+  const loops: Pt[][] = [];
+  for (;;) {
+    const start = [...from.values()].find((l) => l.length)?.[0];
+    if (!start) break;
+    const loop: Pt[] = [];
+    let e: Pt[] | undefined = start;
+    while (e) {
+      const list = from.get(key(e[0]))!;
+      list.splice(list.indexOf(e), 1);
+      loop.push(e[0]);
+      e = from.get(key(e[1]))?.[0];
+    }
+    // Drop corners in the middle of a straight run.
+    const out = loop.filter((p, k) => {
+      const a = loop[(k + loop.length - 1) % loop.length];
+      const b = loop[(k + 1) % loop.length];
+      return !((a[0] === p[0] && p[0] === b[0]) || (a[1] === p[1] && p[1] === b[1]));
+    });
+    if (out.length >= 4) loops.push(out);
+  }
+  return loops.sort((a, b) => area(b) - area(a));
+}
 
 /** The edges of an outline, as [a, b] pairs. */
 export const edgesOf = (pts: Pt[]): [Pt, Pt][] => pts.map((p, i) => [p, pts[(i + 1) % pts.length]]);
@@ -185,18 +262,36 @@ export function mirrorLayout(l: UnitLayout, mx: boolean, my: boolean): UnitLayou
   };
 }
 
-/** Which side of the home's outline a room edge lies on, if any. */
+/**
+ * Which side of the home a room edge faces out on, if it is an outside wall: on the home's
+ * bounding box, or on a step in its outline (a room on one side of the edge, none on the other).
+ */
 export function outlineSide(l: UnitLayout, a: Pt, b: Pt, eps = 0.05): Side | null {
   const [W, H] = l.size;
-  if (Math.abs(a[1] - b[1]) < eps) {
+  const horiz = Math.abs(a[1] - b[1]) < eps;
+  const vert = Math.abs(a[0] - b[0]) < eps;
+  if (horiz) {
     if (Math.abs(a[1]) < eps) return 'top';
     if (Math.abs(a[1] - H) < eps) return 'bottom';
   }
-  if (Math.abs(a[0] - b[0]) < eps) {
+  if (vert) {
     if (Math.abs(a[0]) < eps) return 'left';
     if (Math.abs(a[0] - W) < eps) return 'right';
   }
-  return null;
+  if ((!horiz && !vert) || !l.rooms.length) return null;
+  // Just off the middle (off any corner line), a step either side of the edge.
+  const t = 0.513;
+  const m: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const inside = (p: Pt) => l.rooms.some((r) => contains(r.outline, p));
+  const d = 0.3;
+  if (horiz) {
+    const up = inside([m[0], m[1] - d]);
+    const down = inside([m[0], m[1] + d]);
+    return up === down ? null : up ? 'bottom' : 'top';
+  }
+  const left = inside([m[0] - d, m[1]]);
+  const right = inside([m[0] + d, m[1]]);
+  return left === right ? null : left ? 'right' : 'left';
 }
 
 /** Sides of a room's box that have windows or balcony doors (its outside walls). */
@@ -352,6 +447,11 @@ export function draftOpenings(
       const side = outlineSide(l, a, b);
       if (!side || !outside.includes(side)) continue;
       const horiz = side === 'top' || side === 'bottom';
+      const em: Pt = [(entry.a[0] + entry.b[0]) / 2, (entry.a[1] + entry.b[1]) / 2];
+      const onEdge = horiz
+        ? Math.abs(em[1] - a[1]) < 0.05 && em[0] > Math.min(a[0], b[0]) && em[0] < Math.max(a[0], b[0])
+        : Math.abs(em[0] - a[0]) < 0.05 && em[1] > Math.min(a[1], b[1]) && em[1] < Math.max(a[1], b[1]);
+      if (onEdge) continue;
       if (glazed.has(`${ri}:${horiz ? 'h' : 'v'}${horiz ? a[1] : a[0]}`)) continue;
       const k = horiz ? 0 : 1;
       const lo = Math.min(a[k], b[k]);

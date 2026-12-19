@@ -128,6 +128,10 @@ export interface Project {
   city: string;
   reraNo: string;
   contact: { phone: string; whatsapp: string };
+  /** Where the project is and what is close by. */
+  location?: { address: string; nearby: { name: string; kind: string; minutes: number }[] };
+  /** What the estate offers, grouped. */
+  amenities?: { group: string; items: string[] }[];
   branding: Branding;
   towers: Tower[];
   /** Camera stops, in turning order. Defaults to one per tower. */

@@ -1,4 +1,4 @@
-import { bounds, outlineSide, windowSides, type LayoutRoom, type Opening, type Pt, type Side, type UnitLayout } from '@re/shared';
+import { bounds, mainRect, outlineSide, windowSides, type LayoutRoom, type Opening, type Pt, type Side, type UnitLayout } from '@re/shared';
 
 /**
  * The home as 3D pieces, worked out from its traced layout (feet): walls with
@@ -296,6 +296,30 @@ function bedroom(W: number, H: number, master: boolean): Piece[] {
   return out;
 }
 
+/** A dining room of its own: the table in the middle, a sideboard on the back wall. */
+function diningRoom(W: number, H: number): Piece[] {
+  return [
+    box(0, 0, Math.min(W, 9) - 2, Math.min(H, 8) - 2.6, 0.04, MAT.rug),
+    ...dining(0, 0.4, (W >= H ? W : H) - 5, W < H),
+    box(0, -H / 2 + 0.75, Math.min(6, W - 3), 1.3, 2.7, MAT.wood),
+    ...plant(W / 2 - 1.4, -H / 2 + 1.4, 0.95),
+  ];
+}
+
+/** A living room with the dining room next door: sofa, coffee table and TV wall only. */
+function lounge(W: number, H: number): Piece[] {
+  const sw = Math.min(8.2, W - 3.8);
+  return [
+    box(0, 0.4, Math.min(W - 3, 10), Math.min(H - 3.4, 7), 0.04, MAT.rug),
+    box(0, -H / 2 + 0.9, 6.4, 1.2, 1.6, MAT.wood),
+    box(0, -H / 2 + 0.45, 4.6, 0.14, 2.6, MAT.dark, 2.4),
+    box(0, 0.2, 3.8, 1.9, 1.2, MAT.woodLight),
+    ...sofa(0, H / 2 - 2.2, sw),
+    ...plant(W / 2 - 1.5, H / 2 - 1.5, 1.05),
+    ...plant(-W / 2 + 1.5, -H / 2 + 1.5, 0.9),
+  ];
+}
+
 function living(W: number, H: number): Piece[] {
   if (W >= H) {
     const lx = -W / 4;
@@ -386,8 +410,8 @@ const OPPOSITE: Record<Side, Side> = { top: 'bottom', bottom: 'top', left: 'righ
 
 /** Furniture for one room, laid out against its back wall (the one facing away from the windows). */
 export function furnish(room: LayoutRoom, l: UnitLayout, plain: boolean): Furnished | null {
-  if (!plain) return null;
-  const b = bounds(room.outline);
+  // An L-shaped room is furnished in its main body.
+  const b = plain ? bounds(room.outline) : mainRect(room.outline);
   const [W0, H0] = l.size;
   let back: Side = 'top';
   if (room.kind === 'outdoor') back = b.x + b.w <= 0.05 ? 'right' : b.x >= W0 - 0.05 ? 'left' : b.y + b.h <= 0.05 ? 'bottom' : 'top';
@@ -413,7 +437,11 @@ export function furnish(room: LayoutRoom, l: UnitLayout, plain: boolean): Furnis
             : room.kind === 'study'
               ? study(W, H)
               : room.kind === 'living'
-                ? living(W, H)
+                ? /dining/i.test(room.name) && !/living/i.test(room.name)
+                  ? diningRoom(W, H)
+                  : l.rooms.some((r) => r !== room && /dining/i.test(r.name))
+                    ? lounge(W, H)
+                    : living(W, H)
                 : bedroom(W, H, /Master/.test(room.name));
   return { x: b.x + b.w / 2 - W0 / 2, z: b.y + b.h / 2 - H0 / 2, rot: (-a * Math.PI) / 180, pieces };
 }
