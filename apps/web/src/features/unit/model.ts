@@ -1,4 +1,4 @@
-import { bounds, mainRect, outlineSide, windowSides, type LayoutRoom, type Opening, type Pt, type Side, type UnitLayout } from '@re/shared';
+import { bounds, mainRect, outlineSide, windowSides, type Box, type Item, type LayoutRoom, type Opening, type Pt, type Side, type UnitLayout } from '@re/shared';
 
 /**
  * The home as 3D pieces, worked out from its traced layout (feet): walls with
@@ -13,7 +13,7 @@ const DOOR_H = 7;
 const SILL = 2.5;
 const HEAD = 7;
 
-export type Finish = 'wall' | 'lintel' | 'glass' | 'door';
+export type Finish = 'wall' | 'lintel' | 'glass' | 'door' | 'entry';
 
 export interface WallPiece {
   /** Centre of the piece on the plan. */
@@ -167,7 +167,7 @@ export function buildWalls(l: UnitLayout): WallPiece[] {
     switch (o.kind) {
       case 'entry':
         add(run, lo, hi, top(DOOR_H), WALL_H, 'lintel');
-        add(run, lo, hi, 0, top(DOOR_H), 'door', 0.18);
+        // The leaf itself is drawn on its own, so it can swing open.
         break;
       case 'door':
         add(run, lo, hi, top(DOOR_H), WALL_H, 'lintel');
@@ -448,3 +448,205 @@ export function furnish(room: LayoutRoom, l: UnitLayout, plain: boolean): Furnis
 
 /** Plan point (feet, from the home's top-left) for a point in the scene. */
 export const toPlan = (l: UnitLayout, x: number, z: number): Pt => [x + l.size[0] / 2, z + l.size[1] / 2];
+
+// ---------------------------------------------------------------- the drawing's own furniture
+
+/** The thick grey walls and columns of the plan, as full-height blocks. */
+export function buildSolids(l: UnitLayout): WallPiece[] {
+  const [W, H] = l.size;
+  return (l.solids ?? []).map((b) => ({ x: b.x + b.w / 2 - W / 2, z: b.y + b.h / 2 - H / 2, len: b.w, thick: b.h, y0: 0, y1: WALL_H + 0.02, rot: 0, finish: 'wall' as const }));
+}
+
+/** Low walls round each duct (where a room's wall is already, they sit inside it). */
+export function buildShaftWalls(l: UnitLayout): WallPiece[] {
+  const [W, H] = l.size;
+  const out: WallPiece[] = [];
+  for (const b of l.shafts ?? []) {
+    const t = 0.3;
+    const y1 = WALL_H - 0.03;
+    out.push(
+      { x: b.x + b.w / 2 - W / 2, z: b.y - H / 2, len: b.w, thick: t, y0: 0, y1, rot: 0, finish: 'wall' },
+      { x: b.x + b.w / 2 - W / 2, z: b.y + b.h - H / 2, len: b.w, thick: t, y0: 0, y1, rot: 0, finish: 'wall' },
+      { x: b.x - W / 2, z: b.y + b.h / 2 - H / 2, len: b.h, thick: t, y0: 0, y1, rot: Math.PI / 2, finish: 'wall' },
+      { x: b.x + b.w - W / 2, z: b.y + b.h / 2 - H / 2, len: b.h, thick: t, y0: 0, y1, rot: Math.PI / 2, finish: 'wall' },
+    );
+  }
+  return out;
+}
+
+/** Each duct as the plan draws it: a dark void crossed corner to corner. */
+export function buildShafts(l: UnitLayout): Furnished[] {
+  const [W, H] = l.size;
+  return (l.shafts ?? []).flatMap((b: Box) => {
+    const x = b.x + b.w / 2 - W / 2;
+    const z = b.y + b.h / 2 - H / 2;
+    const diag = Math.hypot(b.w, b.h) - 0.6;
+    const a = Math.atan2(b.h, b.w);
+    return [
+      { x, z, rot: 0, pieces: [box(0, 0, b.w, b.h, 0.02, '#3c4046', -0.6)] },
+      { x, z, rot: a, pieces: [box(0, 0, diag, 0.08, 0.02, '#9aa1a8', -0.57)] },
+      { x, z, rot: -a, pieces: [box(0, 0, diag, 0.08, 0.02, '#9aa1a8', -0.57)] },
+    ];
+  });
+}
+
+/** Pieces of one item, in its own frame: W wide, D deep, its back at −D/2. */
+function itemPieces(kind: Item['kind'], W: number, D: number): Piece[] {
+  const r = Math.min(W, D) / 2;
+  switch (kind) {
+    case 'bed': {
+      const L = D - 0.45;
+      const z0 = -D / 2 + 0.45;
+      return [
+        box(0, -D / 2 + 0.22, W, 0.45, 3.4, MAT.woodLight),
+        box(0, z0 + L / 2, W - 0.1, L, 1.0, MAT.woodLight),
+        box(0, z0 + L / 2, W - 0.25, L - 0.2, 0.6, MAT.linen, 1.0),
+        box(0, z0 + L * 0.6, W - 0.15, L * 0.72, 0.15, MAT.fabric, 1.6),
+        box(0, z0 + L - 0.55, W - 0.1, 0.8, 0.18, MAT.sage, 1.62),
+        box(-W / 4, z0 + 0.75, W / 2 - 0.45, 1.15, 0.4, MAT.pillow, 1.6),
+        box(W / 4, z0 + 0.75, W / 2 - 0.45, 1.15, 0.4, MAT.pillow, 1.6),
+      ];
+    }
+    case 'nightstand':
+      return [box(0, 0, W - 0.1, D - 0.1, 1.9, MAT.woodLight), cyl(0, 0, r * 0.5, 0.9, MAT.shade, 1.9, true)];
+    case 'wardrobe': {
+      const n = Math.max(2, Math.round(W / 1.8));
+      return [
+        box(0, 0, W, D, 7.2, MAT.oak),
+        ...Array.from({ length: n - 1 }, (_, i) => box(-W / 2 + (W * (i + 1)) / n, D / 2 + 0.01, 0.05, 0.04, 4.6, MAT.wood, 0.4)),
+      ];
+    }
+    case 'loungeChair':
+      return [
+        cyl(0, 0.1, r * 0.95, 1.25, MAT.linen),
+        box(0, -D / 2 + 0.35, W * 0.86, 0.5, 2.55, MAT.fabric),
+        box(-W / 2 + 0.3, 0, 0.4, D * 0.7, 1.9, MAT.fabric),
+        box(W / 2 - 0.3, 0, 0.4, D * 0.7, 1.9, MAT.fabric),
+        cyl(0, 0.2, r * 0.7, 0.25, MAT.pillow, 1.25),
+      ];
+    case 'sideTable':
+      return [cyl(0, 0, r, 1.8, MAT.woodLight), cyl(0, 0, r * 0.55, 0.9, MAT.shade, 1.8, true)];
+    case 'plant':
+      return plant(0, 0, Math.min(W, D) / 1.5);
+    case 'rug':
+      return [box(0, 0, W, D, 0.04, MAT.rug)];
+    case 'tv':
+      return [box(0, 0, W, Math.max(D, 0.35), 1.3, MAT.wood), box(0, -D / 2 + 0.06, W * 0.92, 0.1, 2.3, MAT.dark, 2.7)];
+    case 'sofa': {
+      const n = W > 6.75 ? 3 : 2;
+      const cw = (W - 1.4) / n;
+      return [
+        box(0, 0, W, D, 1.35, MAT.fabricDark),
+        box(0, -D / 2 + 0.4, W, 0.8, 2.75, MAT.fabric),
+        box(-W / 2 + 0.35, 0, 0.7, D, 2.0, MAT.fabric),
+        box(W / 2 - 0.35, 0, 0.7, D, 2.0, MAT.fabric),
+        ...Array.from({ length: n }, (_, i) => box(-W / 2 + 0.7 + cw * (i + 0.5), 0.25, cw - 0.12, D - 1.0, 0.35, MAT.fabric, 1.35)),
+      ];
+    }
+    case 'armchair':
+      return [
+        box(0, 0, W, D, 1.35, MAT.fabricDark),
+        box(0, -D / 2 + 0.35, W, 0.7, 2.6, MAT.fabric),
+        box(-W / 2 + 0.3, 0, 0.6, D, 2.0, MAT.fabric),
+        box(W / 2 - 0.3, 0, 0.6, D, 2.0, MAT.fabric),
+      ];
+    case 'coffeeTable':
+      return [box(0, 0, W, D, 1.2, MAT.woodLight)];
+    case 'diningTable':
+      return [box(0, 0, W, D, 0.18, MAT.oak, 2.35), box(0, 0, W * 0.3, D * 0.55, 2.35, MAT.wood), ball(0, 0, 0.35, MAT.leafLight, 2.5)];
+    case 'chair':
+      return [box(0, 0.1, W * 0.9, D * 0.8, 1.55, MAT.stone), box(0, -D / 2 + 0.12, W * 0.9, 0.22, 1.5, MAT.stone, 1.55)];
+    case 'console':
+      return [box(0, 0, W, D, 2.7, MAT.wood)];
+    case 'counter':
+      return [box(0, 0, W, D, 3, MAT.stone), box(0, D / 2 - 0.05, W, 0.06, 2.6, MAT.oak, 0.2)];
+    case 'hob':
+      return [box(0, 0, W * 0.9, D * 0.7, 0.05, MAT.dark, 3)];
+    case 'sink':
+      return [box(0, 0, W, D, 3, MAT.stone), box(0, 0.1, W * 0.7, D * 0.5, 0.06, MAT.metal, 2.96), cyl(0, -D / 2 + 0.3, 0.1, 0.9, MAT.metal, 3)];
+    case 'fridge':
+      return [box(0, 0, W, D, 6.3, MAT.metal)];
+    case 'washer':
+      return [box(0, 0, W, D, 2.8, MAT.ceramic), cyl(0, 0.1, r * 0.6, 0.03, MAT.metal, 2.8)];
+    case 'wc':
+      return [box(0, -D / 2 + 0.35, W * 0.9, 0.7, 2.6, MAT.ceramic), cyl(0, 0.3, Math.min(W, D * 0.65) / 2, 1.3, MAT.ceramic)];
+    case 'basin':
+      return [box(0, 0, W, D, 2.8, MAT.stone), cyl(0, 0.1, r * 0.6, 0.15, MAT.ceramic, 2.8), box(0, -D / 2 + 0.03, W * 0.9, 0.06, 1.8, '#d8e2e6', 3.4)];
+    case 'shower':
+      return [box(0, 0, W, D, 0.1, MAT.water), { shape: 'box', x: 0, z: D / 2, y: 0, w: W, d: 0.06, h: 6.5, color: 'glass' }];
+    case 'planter': {
+      const out: Piece[] = [box(0, 0, W, D, 1.5, MAT.pot)];
+      for (let x = -W / 2 + 0.6; x < W / 2 - 0.3; x += 1.4) out.push(ball(x, 0, Math.min(0.62, D * 0.6), (x * 7) % 2 > 1 ? MAT.leaf : MAT.leafLight, 1.3));
+      return out;
+    }
+    case 'roundTable':
+      return [cyl(0, 0, r, 1.6, MAT.woodLight)];
+    // The brief's built-ins and standing pieces, kept below the cut walls.
+    case 'crockery':
+    case 'tallCabinet':
+    case 'appliance':
+      return [box(0, 0, W, D, WALL_H - 0.1, MAT.wood)];
+    case 'shoeCabinet':
+      return [box(0, 0, W, D, 2.7, MAT.wood, 0.5)];
+    case 'panel':
+      return [box(0, 0, W, D, 3.3, MAT.wood)];
+    case 'dresser':
+      return [box(0, 0, W, D, 0.9, MAT.wood, 2.2), box(0, 0, W, D, 0.06, MAT.stone, 3.1)];
+    case 'stool':
+      return [cyl(0, 0, r * 0.9, 1.5, MAT.oak)];
+    case 'bench':
+      return [box(0, 0, W, D, 1.5, MAT.oak), box(W * 0.2, 0, W * 0.35, D + 0.04, 0.08, MAT.cognac, 1.5)];
+    case 'desk':
+      return [box(0, 0, W, D, 0.12, MAT.wood, 2.4), box(-W / 2 + 0.1, 0, 0.12, D, 2.4, MAT.wood), box(0, D / 2 + 0.7, 1.5, 1.4, 1.5, MAT.oak)];
+    case 'windowSeat':
+      return [box(0, 0, W, D, 1.5, MAT.oak), box(0, 0.05, W - 0.2, D - 0.3, 0.3, MAT.pillow, 1.5)];
+    case 'plantTall':
+      return plant(0, 0, Math.min(W, D) / 1.1);
+    case 'mirrorOval':
+      return [box(0, 0, W * 0.9, 0.12, WALL_H - 0.3, MAT.wood)];
+    case 'ac':
+    case 'art':
+    case 'mirror':
+    case 'mirrorTall':
+    case 'mirrorArch':
+    case 'shelf':
+    case 'photos':
+    case 'pendant':
+    case 'sconce':
+    case 'uppers':
+    case 'purifier':
+    case 'rack':
+    case 'garden':
+    case 'lantern':
+      // Wall-mounted or hanging above the cut walls: shown only when you step inside.
+      return [];
+  }
+}
+
+/** The furniture exactly where the plan draws it. */
+export function furnishItems(l: UnitLayout): Furnished[] {
+  const [W0, H0] = l.size;
+  return (l.furniture ?? []).map((f) => {
+    const a = ANGLE[f.back];
+    const turned = a === 90 || a === 270;
+    return {
+      x: f.x + f.w / 2 - W0 / 2,
+      z: f.y + f.d / 2 - H0 / 2,
+      rot: (-a * Math.PI) / 180,
+      pieces: itemPieces(f.kind, turned ? f.d : f.w, turned ? f.w : f.d),
+    };
+  });
+}
+
+/** Where the front door is: its two jambs and middle on the plan, and the way into the home. */
+export function entryOf(l: UnitLayout): { a: Pt; b: Pt; at: Pt; inward: Pt } | null {
+  const o = l.openings.find((x) => x.kind === 'entry');
+  if (!o) return null;
+  const at: Pt = [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2];
+  const [W, H] = l.size;
+  const horiz = Math.abs(o.a[1] - o.b[1]) < 0.05;
+  const inward: Pt = horiz ? [0, at[1] > H / 2 ? -1 : 1] : [at[0] > W / 2 ? -1 : 1, 0];
+  return { a: o.a, b: o.b, at, inward };
+}
+
+export const DOOR_HEIGHT = Math.min(DOOR_H, WALL_H);

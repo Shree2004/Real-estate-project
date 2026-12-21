@@ -1,4 +1,4 @@
-import { LAYOUT_2BHK, LAYOUT_3BHK, PLATE_LAYOUT } from './layouts';
+import { LAYOUT_2BHK, LAYOUT_3BHK, PLATE_LAYOUT, SLOT_02 } from './layouts';
 import type { Floor, FloorPlate, FloorSlot, Project, TowerElevation, Unit, UnitStatus } from '../types';
 
 /**
@@ -64,17 +64,17 @@ const elevations: Record<string, TowerElevation> = {
   },
 };
 
+// Carpet areas as the builder's plan states them.
 const unitTypes = [
-  // Carpet area: the rooms of the traced plan, balcony not counted.
-  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 855, layout: LAYOUT_3BHK },
-  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 786, layout: LAYOUT_2BHK },
+  { id: 'ut-3bhk', name: '3 BHK', beds: 3, baths: 3, carpetArea: 1098, layout: LAYOUT_3BHK },
+  { id: 'ut-2bhk', name: '2 BHK', beds: 2, baths: 2, carpetArea: 812, layout: LAYOUT_2BHK },
 ];
 
-// Homes 01 and 03 side by side over the core, 02 below the lift lobby.
+// Every floor is the typical floor: 01 and 03 (3 BHK) either side of the core, 02 (2 BHK) below the lift lobby.
 const typicalSlots: FloorSlot[] = [
   { code: '01', wing: 0, unitTypeId: 'ut-3bhk', side: 'Ridge side', facing: 'West', place: { x: 0, y: 0 } },
-  { code: '02', wing: 0, unitTypeId: 'ut-2bhk', side: 'Garden side', facing: 'South', place: { x: 40, y: 39.5, mirrorX: true, mirrorY: true } },
-  { code: '03', wing: 0, unitTypeId: 'ut-3bhk', side: 'City side', facing: 'East', place: { x: 58, y: 0, mirrorX: true } },
+  { code: '02', wing: 0, unitTypeId: 'ut-2bhk', side: 'Garden side', facing: 'South', place: { x: SLOT_02[0], y: SLOT_02[1] } },
+  { code: '03', wing: 0, unitTypeId: 'ut-3bhk', side: 'City side', facing: 'East', place: { x: LAYOUT_3BHK.size[0] + 30, y: 0, mirrorX: true } },
 ];
 
 const floorPlates: FloorPlate[] = [{ id: 'fp-typical', name: 'Typical floor', slots: typicalSlots, layout: PLATE_LAYOUT }];
@@ -115,6 +115,9 @@ export const aravaliCrest: Project = {
   tagline: 'Residences above the ridge',
   city: 'Gurugram',
   reraNo: 'DEMO-RERA-0000 (placeholder)',
+  reraAuthority: 'Haryana Real Estate Regulatory Authority, Gurugram',
+  reraUrl: 'https://haryanarera.gov.in',
+  demo: true,
   contact: { phone: '+91 00000 00000', whatsapp: '+91 00000 00000' },
   // Sample: a fictional site on the Golf Course Extension, with typical drive times.
   location: {

@@ -2,24 +2,23 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { motion } from 'motion/react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { bounds, roomSize, type Pt, type UnitLayout } from '@re/shared';
+import { useVisit } from '../../store/visit';
+import { LegalLine } from '../../components/Legal';
 import { useHome, useMedia } from './hooks';
-import { outlookFor } from './outlook';
-import { roomSlugs, spacesOf, standAt } from './walk';
+import { outsideView, roomShots, roomSlugs, spacesOf } from './walk';
 
-// three.js and the photos only load once someone steps inside.
+// three.js and the room renders only load once someone steps inside.
 const Panorama = lazy(() => import('./Panorama'));
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-/** The walk-through is shown at one time of day: early afternoon, sun high, rooms bright. */
-const AFTERNOON = 1;
 
 /** The home from above: where you stand and which way you look. */
-function WalkMap({ layout, room, heading, onPick }: { layout: UnitLayout; room: number; heading: number; onPick: (i: number) => void }) {
+function WalkMap({ layout, room, at, heading, onPick }: { layout: UnitLayout; room: number; at: Pt; heading: number; onPick: (i: number) => void }) {
   const all = [...layout.rooms, ...layout.outdoor];
   const b = bounds(all.flatMap((r) => r.outline));
   const pad = 1.5;
   const path = (pts: Pt[]) => `M${pts.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
-  const [x, y] = standAt(all[room], layout);
+  const [x, y] = at;
   const deg = (heading * 180) / Math.PI;
   return (
     <svg viewBox={`${b.x - pad} ${b.y - pad} ${b.w + pad * 2} ${b.h + pad * 2}`} className="block w-full">
@@ -32,8 +31,8 @@ function WalkMap({ layout, room, heading, onPick }: { layout: UnitLayout; room: 
             fill={i === room ? 'rgba(240,207,150,.4)' : indoor ? 'rgba(255,255,255,.07)' : 'rgba(126,165,99,.22)'}
             stroke="rgba(255,255,255,.42)"
             strokeWidth={0.3}
-            className={i !== room ? 'cursor-pointer transition-[fill] duration-200 hover:fill-white/20' : ''}
-            onClick={() => i !== room && onPick(i)}
+            className={i !== room && indoor ? 'cursor-pointer transition-[fill] duration-200 hover:fill-white/20' : ''}
+            onClick={() => i !== room && indoor && onPick(i)}
           >
             <title>{r.name}</title>
           </path>
@@ -90,29 +89,39 @@ export function WalkPage() {
   const { room: slug } = useParams();
   const navigate = useNavigate();
   const phone = useMedia('(max-width: 767px)');
-  const { unit, tower, layout, query, edges } = useHome();
+  const { unit, tower, layout, query, type, slot } = useHome();
   const slugs = useMemo(() => (layout ? roomSlugs(layout) : []), [layout]);
+  // Each room's render, made once per home type and turned to match how this home is placed.
+  const shots = useMemo(
+    () => (type?.layout ? roomShots(type.layout, type.id.replace(/^ut-/, ''), !!slot?.place?.mirrorX, !!slot?.place?.mirrorY) : []),
+    [type, slot],
+  );
   const index = slugs.indexOf(slug ?? '');
   const [via, setVia] = useState<number | null>(null);
+  // Picked on the plan: go straight there instead of walking.
+  const [direct, setDirect] = useState(false);
   const [heading, setHeading] = useState(0);
+  // Where you are on the plan while walking between rooms.
+  const [spot, setSpot] = useState<Pt | null>(null);
   const [copied, setCopied] = useState(false);
 
   const to = useCallback(
-    (i: number, yaw: number | null) => {
+    (i: number, yaw: number | null, straight = false) => {
       if (!unit) return;
       setVia(yaw);
+      setDirect(straight);
       navigate(`/unit/${unit.id}/walk/${slugs[i]}?${query}`, { replace: true });
     },
     [unit, slugs, query, navigate],
   );
   const onGo = useCallback((i: number, yaw: number) => to(i, yaw), [to]);
   const jump = (i: number) => to(i, null);
+  const teleport = (i: number) => to(i, null, true);
 
   if (!unit || !tower || !layout) return <Navigate to="/" replace />;
   if (index < 0) return <Navigate to={`/unit/${unit.id}?${query}`} replace />;
 
   const room = spacesOf(layout)[index];
-  const outlook = outlookFor(unit.floorNumber);
   const exit = () => navigate(`/unit/${unit.id}?${query}`);
   const share = async () => {
     try {
@@ -135,7 +144,20 @@ export function WalkPage() {
         </div>
       }
     >
-      <Panorama layout={layout} edges={edges} room={index} floor={unit.floorNumber} via={via} light={AFTERNOON} onGo={onGo} onHeading={setHeading} compact={phone} />
+      <Panorama
+        layout={layout}
+        drawn={type!.layout!}
+        mirror={[!!slot?.place?.mirrorX, !!slot?.place?.mirrorY]}
+        shots={shots}
+        outside={outsideView(unit.floorNumber)}
+        room={index}
+        via={via}
+        direct={direct}
+        onGo={onGo}
+        onHeading={setHeading}
+        onSpot={setSpot}
+        compact={phone}
+      />
     </Suspense>
   );
 
@@ -148,7 +170,6 @@ export function WalkPage() {
       </motion.p>
       <p className="truncate text-[11px] text-white/65 tabular-nums">
         Home {unit.id} · {tower.name} · Floor {unit.floorNumber} · {roomSize(room)}
-        <span className="text-brass-300"> · {outlook.name} view</span>
       </p>
     </div>
   );
@@ -163,6 +184,13 @@ export function WalkPage() {
             ←
           </button>
           <div className="min-w-0 flex-1 pt-0.5">{title}</div>
+          <button
+            type="button"
+            onClick={() => useVisit.getState().show(unit.id)}
+            className="pointer-events-auto h-10 shrink-0 rounded-full bg-brass-400 px-3.5 text-[12px] font-bold text-ink-950"
+          >
+            Book a visit
+          </button>
           <div className="glass grid size-10 shrink-0 place-items-center rounded-full">
             <Compass heading={heading} />
           </div>
@@ -171,6 +199,8 @@ export function WalkPage() {
           <div className="glass-strong rounded-2xl py-1">
             <RoomTabs layout={layout} room={index} onPick={jump} />
           </div>
+          <p className="px-2 text-center text-[9.5px] leading-snug text-white/60">Computer-generated view. Furniture and décor are for illustration only.</p>
+          <LegalLine className="px-2 text-center text-white/60" />
         </div>
       </div>
     );
@@ -191,19 +221,28 @@ export function WalkPage() {
           onClick={exit}
           className="glass pointer-events-auto flex h-11 shrink-0 items-center gap-2 rounded-full pr-4 pl-3 text-[12.5px] font-medium text-white transition-colors hover:text-brass-300"
         >
-          <span>←</span> Home {unit.id} in 3D
+          <span>←</span> Home {unit.id}
+          <span className="hidden lg:inline">in 3D</span>
         </button>
-        <div className="pt-0.5">{title}</div>
-        <div className="pointer-events-auto ml-auto flex items-center gap-3">
-          <button onClick={share} className="glass flex h-10 items-center gap-2 rounded-xl px-3.5 text-[12.5px] font-medium text-white/90">
+        <div className="min-w-0 flex-1 pt-0.5">{title}</div>
+        <div className="pointer-events-auto flex shrink-0 items-center gap-3">
+          <button
+            onClick={share}
+            aria-label={copied ? 'Link copied' : 'Share this room'}
+            className="glass flex h-10 items-center gap-2 rounded-xl px-3.5 text-[12.5px] font-medium text-white/90"
+          >
             <svg width="14" height="14" viewBox="0 0 14 14" className="text-white/70">
               <path d="M7 1.5v7M4.2 4.2 7 1.5l2.8 2.7M2.5 7.5v4h9v-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            {copied ? 'Link copied' : 'Share'}
+            <span className="hidden lg:inline">{copied ? 'Link copied' : 'Share'}</span>
           </button>
-          <a href="#" className="flex h-10 items-center rounded-xl bg-brass-400 px-4 text-[12px] font-bold tracking-[0.06em] text-ink-950 transition-colors hover:bg-brass-300">
+          <button
+            type="button"
+            onClick={() => useVisit.getState().show(unit.id)}
+            className="flex h-10 items-center rounded-xl bg-brass-400 px-4 text-[12px] font-bold tracking-[0.06em] whitespace-nowrap text-ink-950 transition-colors hover:bg-brass-300"
+          >
             Book a visit
-          </a>
+          </button>
           <button onClick={exit} aria-label="Leave the walk-through" className="glass grid size-10 place-items-center rounded-xl text-white/80 hover:text-white">
             ✕
           </button>
@@ -216,11 +255,13 @@ export function WalkPage() {
         animate={{ opacity: 1, x: 0 }}
         transition={{ duration: 0.5, delay: 0.45, ease: EASE }}
       >
-        <WalkMap layout={layout} room={index} heading={heading} onPick={jump} />
+        <WalkMap layout={layout} room={index} at={spot ?? shots[index]?.at ?? [0, 0]} heading={heading} onPick={teleport} />
         <p className="mt-2 flex justify-between text-[10px] text-white/55">
           <span>You are here</span>
           <span>Tap a room to jump</span>
         </p>
+        <p className="mt-2.5 border-t border-white/10 pt-2 text-[9.5px] leading-snug text-white/50">Computer-generated view. Furniture and décor are for illustration only.</p>
+        <LegalLine className="mt-1" />
       </motion.div>
 
       <motion.div
@@ -236,8 +277,8 @@ export function WalkPage() {
         </div>
         <div className="flex shrink-0 items-center gap-2.5 pb-1 text-right">
           <span className="leading-tight">
-            <span className="block text-[11.5px] font-semibold text-white">360° · Drag to look around</span>
-            <span className="block text-[10px] text-white/55">Arrows on the floor walk you room to room</span>
+            <span className="block text-[11.5px] font-semibold text-white">Drag to look around</span>
+            <span className="block text-[10px] text-white/55">Tap a doorway to walk through</span>
           </span>
           <span className="glass grid size-10 place-items-center rounded-full">
             <Compass heading={heading} />

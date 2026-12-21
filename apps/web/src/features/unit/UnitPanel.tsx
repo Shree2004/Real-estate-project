@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { bounds, formatArea, formatINR, roomSize, type LayoutRoom, type Project, type Pt, type Unit, type UnitLayout, type UnitType } from '@re/shared';
 import { Chip } from '../floor/FloorPanel';
+import { Section } from '../../components/Section';
+import { useVisit } from '../../store/visit';
+import { IllustrationNote, LegalLine } from '../../components/Legal';
 
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 
@@ -94,53 +97,6 @@ const KIND_DOT: Record<LayoutRoom['kind'], string> = {
   outdoor: 'bg-[#7ea563]',
 };
 
-function Slider({ label, value, min, max, step, show, onChange }: { label: string; value: number; min: number; max: number; step: number; show: string; onChange: (v: number) => void }) {
-  return (
-    <label className="block">
-      <span className="flex items-baseline justify-between">
-        <span className="text-[11.5px] text-white/60">{label}</span>
-        <span className="text-[13px] font-medium text-white tabular-nums">{show}</span>
-      </span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="mt-2 w-full accent-[#e3b873]"
-      />
-    </label>
-  );
-}
-
-/** Monthly instalment on a home loan, with the usual levers. */
-export function Emi({ price }: { price: number }) {
-  const [down, setDown] = useState(20);
-  const [rate, setRate] = useState(8.5);
-  const [years, setYears] = useState(20);
-  const loan = price * (1 - down / 100);
-  const r = rate / 1200;
-  const n = years * 12;
-  const emi = (loan * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-  const interest = emi * n - loan;
-  return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-brass-300/25 bg-brass-400/[0.07] px-4 py-3.5">
-        <p className="text-[10px] font-semibold tracking-[0.2em] text-white/55 uppercase">Monthly EMI</p>
-        <p className="mt-1 font-display text-[28px] leading-none text-white tabular-nums">{rupees.format(Math.round(emi))}</p>
-        <p className="mt-1.5 text-[11.5px] text-white/55 tabular-nums">
-          Loan {formatINR(loan)} · interest {formatINR(interest)} over {years} yrs
-        </p>
-      </div>
-      <Slider label="Down payment" value={down} min={10} max={60} step={5} show={`${down}% · ${formatINR((price * down) / 100)}`} onChange={setDown} />
-      <Slider label="Interest rate" value={rate} min={6.5} max={12} step={0.1} show={`${rate.toFixed(1)}%`} onChange={setRate} />
-      <Slider label="Loan term" value={years} min={5} max={30} step={1} show={`${years} years`} onChange={setYears} />
-      <p className="text-[10.5px] text-white/40">Indicative only; the bank sets the final terms.</p>
-    </div>
-  );
-}
-
 /** Rooms and price, under two tabs. */
 export function HomeTabs({
   info,
@@ -165,7 +121,7 @@ export function HomeTabs({
         {(
           [
             ['rooms', 'Rooms', rooms.length],
-            ['price', sold ? 'Price' : 'Price & EMI', null],
+            ['price', 'Price', null],
           ] as const
         ).map(([k, label, count]) => (
           <button
@@ -196,16 +152,132 @@ export function HomeTabs({
         ) : (
           <div className="space-y-4">
             <div className="flex items-baseline justify-between">
-              <span className="text-[11.5px] text-white/60">Price</span>
+              <span className="text-[11.5px] text-white/60">Home {info.unit.id}</span>
               <span className="font-display text-[22px] text-white tabular-nums">{formatINR(info.unit.price)}</span>
             </div>
             <p className="-mt-3 text-right text-[11px] text-white/45 tabular-nums">
               {rupees.format(Math.round(info.unit.price / info.type.carpetArea))} per sq ft
             </p>
-            <Emi price={info.unit.price} />
+            <button
+              type="button"
+              onClick={() => useVisit.getState().show(info.unit.id)}
+              className="h-10 w-full rounded-xl bg-brass-400 text-[12.5px] font-bold text-ink-950 transition-colors hover:bg-brass-300"
+            >
+              Book a visit to this home
+            </button>
           </div>
         )}
+        <IllustrationNote className="mt-4 px-1" />
+        <LegalLine className="mt-1.5 px-1" />
       </div>
+    </div>
+  );
+}
+
+const PANEL_ICON = {
+  home: (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+      <path d="M2.5 14V6.5L8 2l5.5 4.5V14z" />
+      <path d="M6.3 14v-4h3.4v4" strokeLinecap="round" />
+    </svg>
+  ),
+  rooms: (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 8h5.5V2.5M8 8v5.5M10.5 8h3" />
+    </svg>
+  ),
+  price: (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4.5 3h7M4.5 6h7M6.5 3c2.4 0 3.6 1 3.6 3s-1.4 3-3.6 3h-2l5 4.5" />
+    </svg>
+  ),
+};
+
+/**
+ * The dollhouse page's left panel, in the floor page's style: folding glass
+ * sections for the home at a glance, its rooms, and its price.
+ */
+export function HomeSections({
+  info,
+  rooms,
+  active,
+  onHover,
+  onPick,
+  onFreeFloor,
+}: {
+  info: HomeInfo;
+  rooms: LayoutRoom[];
+  active: number | null;
+  onHover: (i: number | null) => void;
+  onPick: (i: number) => void;
+  onFreeFloor: () => void;
+}) {
+  const { unit, type } = info;
+  const sold = unit.status === 'sold';
+  return (
+    <div className="scroll-thin -mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 pb-2">
+      <Section icon={PANEL_ICON.home} title={`Home ${unit.id}`} aside={<Chip status={unit.status} />}>
+        <p className="text-[10.5px] font-semibold tracking-[0.18em] text-white/60 uppercase">
+          {info.towerName} · Floor {unit.floorNumber}
+        </p>
+        <p className="mt-1 font-display text-[24px] leading-tight text-white">{type.name}</p>
+        <p className="mt-0.5 text-[12px] text-white/70">
+          {info.side} · faces {info.facing}
+        </p>
+        <dl className="mt-3 grid grid-cols-3 gap-1.5">
+          {[
+            ['Carpet', formatArea(type.carpetArea)],
+            ['Beds', String(type.beds)],
+            ['Baths', String(type.baths)],
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-lg border border-white/10 bg-black/15 px-2.5 py-2">
+              <dt className="text-[9.5px] tracking-[0.14em] text-white/60 uppercase">{k}</dt>
+              <dd className="mt-0.5 text-[13px] font-semibold text-white tabular-nums">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
+
+      <Section icon={PANEL_ICON.rooms} title="Rooms" aside={<span className="text-[11px] text-white/60 tabular-nums">{rooms.length}</span>}>
+        <div className="-mx-1.5">
+          <RoomsList rooms={rooms} active={active} onHover={onHover} onPick={onPick} />
+        </div>
+        <p className="mt-2 px-1 text-[10.5px] text-white/50">Tap a room to see it in the 3D home</p>
+      </Section>
+
+      <Section icon={PANEL_ICON.price} title="Price">
+        {sold ? (
+          <div>
+            <p className="text-[13px] text-white/75">This home is sold.</p>
+            {info.freeOn !== null && (
+              <button onClick={onFreeFloor} className="mt-3 h-10 w-full rounded-xl border border-brass-300/50 text-[12.5px] font-semibold text-brass-300 hover:bg-brass-300 hover:text-ink-950">
+                Same home free on floor {info.freeOn} →
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11.5px] text-white/65">Home {unit.id}</span>
+                <span className="font-display text-[22px] text-white tabular-nums">{formatINR(unit.price)}</span>
+              </div>
+              <p className="text-right text-[11px] text-white/55 tabular-nums">{rupees.format(Math.round(unit.price / type.carpetArea))} per sq ft</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => useVisit.getState().show(unit.id)}
+              className="h-10 w-full rounded-xl bg-brass-400 text-[12.5px] font-bold text-ink-950 transition-colors hover:bg-brass-300"
+            >
+              Book a visit to this home
+            </button>
+          </div>
+        )}
+      </Section>
+      <p className="px-1 pt-1 text-[10px] text-white/45">Sample availability and prices</p>
+      <IllustrationNote className="px-1" />
+      <LegalLine className="px-1" />
     </div>
   );
 }
@@ -231,9 +303,20 @@ export function MiniPlan({ layout, active, onHover, onPick, className = '' }: { 
             onClick={() => onPick(i)}
           />
         ))}
+        {(layout.solids ?? []).map((s, i) => (
+          <rect key={`w${i}`} x={s.x} y={s.y} width={s.w} height={s.h} fill="rgba(255,255,255,.4)" pointerEvents="none" />
+        ))}
+        {/* The front door, in brass. */}
+        {layout.openings
+          .filter((o) => o.kind === 'entry')
+          .map((o, i) => (
+            <line key={`e${i}`} x1={o.a[0]} y1={o.a[1]} x2={o.b[0]} y2={o.b[1]} stroke="#e3b873" strokeWidth={1.4} strokeLinecap="round" pointerEvents="none" />
+          ))}
       </svg>
       <p className="mt-2 flex justify-between text-[10px] text-white/50 tabular-nums">
-        <span>Plan</span>
+        <span>
+          <span className="text-brass-300">━</span> Entrance
+        </span>
         <span>
           {layout.rooms.length} rooms · {layout.outdoor.length} {layout.outdoor.length === 1 ? 'balcony' : 'balconies'}
         </span>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useVisit } from '../../store/visit';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { floorSummary, nearestOpenFloor, type Project, type Tower, type UnitStatus } from '@re/shared';
@@ -23,10 +24,10 @@ function useMedia(query: string) {
 
 /** Largest box of this aspect ratio that fits the element. */
 function useFit(aspect: number) {
-  const ref = useRef<HTMLDivElement>(null);
+  // A callback ref: the phone and desktop layouts each have their own box, and the plan follows whichever is on screen.
+  const [el, ref] = useState<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const ro = new ResizeObserver(([e]) => {
       const { width, height } = e.contentRect;
@@ -35,7 +36,7 @@ function useFit(aspect: number) {
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [aspect]);
+  }, [el, aspect]);
   return [ref, size] as const;
 }
 
@@ -43,16 +44,49 @@ function useFit(aspect: number) {
  * Hovered home, with a short grace period on leaving so the pointer can cross
  * from a home to its card (or between list rows) without flicker.
  */
+/**
+ * The home under the pointer, steadied so its card can be reached: moving off a home keeps
+ * its card a moment, crossing another home on the way only switches after a short pause,
+ * and nothing changes while the pointer is on the card itself.
+ */
 function useHover() {
   const [code, setCode] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const set = useCallback((c: string | null) => {
-    clearTimeout(timer.current);
-    if (c) setCode(c);
-    else timer.current = setTimeout(() => setCode(null), 220);
+  const cur = useRef<string | null>(null);
+  const pinned = useRef(false);
+  const apply = useCallback((c: string | null) => {
+    cur.current = c;
+    setCode(c);
   }, []);
+  const set = useCallback(
+    (c: string | null) => {
+      if (pinned.current) return;
+      clearTimeout(timer.current);
+      if (c === cur.current) return;
+      if (cur.current === null) return apply(c);
+      timer.current = setTimeout(() => apply(c), c ? 160 : 450);
+    },
+    [apply],
+  );
+  const now = useCallback(
+    (c: string | null) => {
+      clearTimeout(timer.current);
+      pinned.current = false;
+      apply(c);
+    },
+    [apply],
+  );
+  /** The pointer is on the card (true) or has left it (false). */
+  const pin = useCallback(
+    (on: boolean) => {
+      pinned.current = on;
+      clearTimeout(timer.current);
+      if (!on) timer.current = setTimeout(() => apply(null), 450);
+    },
+    [apply],
+  );
   useEffect(() => () => clearTimeout(timer.current), []);
-  return [code, set, setCode] as const;
+  return [code, set, now, pin] as const;
 }
 
 function homesOn(project: Project, tower: Tower, n: number): Home[] {
@@ -88,7 +122,7 @@ export function FloorPage() {
   const homes = useMemo(() => (valid ? homesOn(project, tower, n) : []), [project, tower, n, valid]);
   const summary = valid ? floorSummary(project, tower.id, n) : null;
 
-  const [hovered, setHovered, setHoveredNow] = useHover();
+  const [hovered, setHovered, setHoveredNow, pinCard] = useHover();
   // Phones pick with a tap (a second tap opens); desktops follow the pointer.
   const [picked, setPicked] = useState<string | null>(null);
   const active = phone ? picked : hovered;
@@ -104,10 +138,7 @@ export function FloorPage() {
     else next.add(v);
     return next;
   };
-  const dimmed = useMemo(
-    () => new Set(homes.filter((h) => !shown.has(h.status) || (types.size > 0 && !types.has(h.unitTypeId))).map((h) => h.slotCode)),
-    [homes, shown, types],
-  );
+  const dimmed = useMemo(() => new Set(homes.filter((h) => !shown.has(h.status) || (types.size > 0 && !types.has(h.unitTypeId))).map((h) => h.slotCode)), [homes, shown, types]);
   const typeChips = useMemo(() => {
     const seen = new Map<string, string>();
     for (const h of homes) seen.set(h.unitTypeId, h.type.name);
@@ -141,7 +172,9 @@ export function FloorPage() {
     dir.current = 0;
     setHoveredNow(null);
     setPicked(null);
-    navigate(`/floor/${Math.min(n, t.floors.length)}?${query(t)}`, { replace: true });
+    navigate(`/floor/${Math.min(n, t.floors.length)}?${query(t)}`, {
+      replace: true,
+    });
   };
   const openHome = useCallback(
     (h: Home) => {
@@ -161,7 +194,7 @@ export function FloorPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if ((e.target as HTMLElement)?.tagName === 'INPUT' || useVisit.getState().open) return;
       if (e.key === 'ArrowUp') goFloor(n + 1);
       else if (e.key === 'ArrowDown') goFloor(n - 1);
       else if (e.key === 'Escape') back();
@@ -201,7 +234,13 @@ export function FloorPage() {
   if (!valid) return <Navigate to={backTo} replace />;
 
   // Arrives as the tower's zoom ends: the plate lies tilted like seen from the street, then turns flat.
-  const tilt = { opacity: 0, rotateX: 50, scale: 0.86, y: 60, filter: 'blur(6px)' };
+  const tilt = {
+    opacity: 0,
+    rotateX: 50,
+    scale: 0.86,
+    y: 60,
+    filter: 'blur(6px)',
+  };
   const flat = { opacity: 1, rotateX: 0, scale: 1, y: 0, filter: 'blur(0px)' };
   const slide = {
     enter: (d: number) => ({ opacity: 0, y: d * -40, scale: d ? 1 : 0.97 }),
@@ -212,7 +251,12 @@ export function FloorPage() {
   const plan = (
     <motion.div
       className="relative"
-      style={{ width: fit.w, height: fit.h, transformPerspective: 1600, transformOrigin: '50% 80%' }}
+      style={{
+        width: fit.w,
+        height: fit.h,
+        transformPerspective: 1600,
+        transformOrigin: '50% 80%',
+      }}
       initial={reduced ? { opacity: 0 } : tilt}
       animate={leaving ? (reduced ? { opacity: 0 } : tilt) : flat}
       transition={leaving ? { duration: 0.6, ease: [0.55, 0, 0.75, 0.2] } : { duration: 1.3, delay: 0.1, ease: [0.25, 0.75, 0.3, 1] }}
@@ -235,7 +279,14 @@ export function FloorPage() {
             const u = drawing.units.find((x) => x.code === h.slotCode);
             if (!u) return null;
             return (
-              <div key={h.id} className="absolute" style={{ left: `${(u.badge.x / drawing.width) * 100}%`, top: `${(u.badge.y / drawing.height) * 100}%` }}>
+              <div
+                key={h.id}
+                className="absolute"
+                style={{
+                  left: `${(u.badge.x / drawing.width) * 100}%`,
+                  top: `${(u.badge.y / drawing.height) * 100}%`,
+                }}
+              >
                 <Marker h={h} on={active === h.slotCode} dim={dimmed.has(h.slotCode)} small={phone} onHover={setHovered} onPick={(x) => pickOnPlan(x.slotCode)} />
               </div>
             );
@@ -252,8 +303,8 @@ export function FloorPage() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={{ duration: 0.18 }}
-            onPointerEnter={() => setHovered(activeHome.slotCode)}
-            onPointerLeave={() => setHovered(null)}
+            onPointerEnter={() => pinCard(true)}
+            onPointerLeave={() => pinCard(false)}
           >
             <HomeCard home={activeHome} onOpen={openHome} />
           </motion.div>
@@ -266,7 +317,9 @@ export function FloorPage() {
     <div
       aria-hidden
       className="pointer-events-none absolute inset-0"
-      style={{ background: 'radial-gradient(90% 70% at 70% 30%, #17223a, #080d18 75%)' }}
+      style={{
+        background: 'radial-gradient(90% 70% at 70% 30%, #17223a, #080d18 75%)',
+      }}
     />
   );
 
@@ -286,19 +339,17 @@ export function FloorPage() {
           <FloorPager n={n} total={tower.floors.length} onFloor={goFloor} compact />
           <TowerPicker towers={project.towers} tower={tower} onPick={goTower} compact />
         </motion.div>
-        <div className="absolute inset-x-2 top-16" style={{ bottom: 'calc(max(0.5rem, env(safe-area-inset-bottom)) + 300px)' }}>
+        <div
+          className="absolute inset-x-2 top-16"
+          style={{
+            bottom: 'calc(max(0.5rem, env(safe-area-inset-bottom)) + 300px)',
+          }}
+        >
           <div ref={fitRef} className="absolute inset-0" />
           <div className="absolute inset-0 flex items-center justify-center">{plan}</div>
         </div>
         {summary && (
-          <MobileSheet
-            summary={summary}
-            homes={homes}
-            picked={activeHome}
-            onPick={(h) => (picked === h.slotCode ? openHome(h) : setPicked(h.slotCode))}
-            onOpen={openHome}
-            leaving={leaving}
-          />
+          <MobileSheet summary={summary} homes={homes} picked={activeHome} onPick={(h) => (picked === h.slotCode ? openHome(h) : setPicked(h.slotCode))} onOpen={openHome} leaving={leaving} />
         )}
       </div>
     );
@@ -309,18 +360,19 @@ export function FloorPage() {
       {backdrop}
       <motion.div
         className="absolute inset-3 flex overflow-hidden rounded-[28px] border border-white/[0.07] lg:inset-4"
-        style={{ background: 'linear-gradient(160deg, #111b30, #0a1120 70%)', boxShadow: '0 40px 120px -40px rgba(0,0,0,.8)' }}
+        style={{
+          background: 'linear-gradient(160deg, #111b30, #0a1120 70%)',
+          boxShadow: '0 40px 120px -40px rgba(0,0,0,.8)',
+        }}
         initial={{ opacity: 0 }}
         animate={{ opacity: leaving ? 0 : 1 }}
-        transition={{ duration: leaving ? 0.5 : 0.6, delay: leaving ? 0.15 : 0 }}
+        transition={{
+          duration: leaving ? 0.5 : 0.6,
+          delay: leaving ? 0.15 : 0,
+        }}
       >
         {/* Left: the homes. */}
-        <motion.aside
-          className="relative shrink-0 overflow-hidden border-r border-white/[0.07]"
-          initial={false}
-          animate={{ width: collapsed ? 0 : 304 }}
-          transition={{ duration: 0.45, ease: EASE }}
-        >
+        <motion.aside className="relative shrink-0 overflow-hidden border-r border-white/[0.07]" initial={false} animate={{ width: collapsed ? 0 : 304 }} transition={{ duration: 0.45, ease: EASE }}>
           {summary && (
             <motion.div initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: 0.3, ease: EASE }} className="h-full">
               <Sidebar
@@ -334,8 +386,9 @@ export function FloorPage() {
                 onHover={setHovered}
                 onOpen={openHome}
                 onBack={back}
-                onToggleType={(id) => setTypes((s) => toggle(s, id))}
-                onClearTypes={() => setTypes(new Set())}
+                shown={shown}
+                onTypes={(ids) => setTypes(new Set(ids))}
+                onToggleStatus={(st) => setShown((s) => toggle(s, st))}
               />
             </motion.div>
           )}
@@ -349,7 +402,15 @@ export function FloorPage() {
             className="absolute top-1/2 -left-3.5 z-30 grid size-7 -translate-y-1/2 place-items-center rounded-full bg-brass-400 text-ink-950 shadow-[0_6px_16px_-4px_rgba(0,0,0,.6)] transition-colors hover:bg-brass-300"
             style={collapsed ? { left: 8 } : undefined}
           >
-            <svg width="12" height="12" viewBox="0 0 12 12" style={{ transform: `rotate(${collapsed ? 180 : 0}deg)`, transition: 'transform .3s' }}>
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              style={{
+                transform: `rotate(${collapsed ? 180 : 0}deg)`,
+                transition: 'transform .3s',
+              }}
+            >
               <path d="M7.5 2.5 4 6l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
@@ -365,7 +426,9 @@ export function FloorPage() {
           />
           <div
             className="relative mx-5 mb-5 min-h-0 flex-1 overflow-hidden rounded-[22px] border border-white/[0.06]"
-            style={{ background: 'radial-gradient(85% 80% at 45% 35%, #1d2840, #0d1423 78%)' }}
+            style={{
+              background: 'radial-gradient(85% 80% at 45% 35%, #1d2840, #0d1423 78%)',
+            }}
           >
             <div ref={fitRef} className="absolute inset-6" />
             <div className="absolute inset-6 flex items-center justify-center">{plan}</div>

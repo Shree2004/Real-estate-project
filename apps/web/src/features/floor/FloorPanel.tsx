@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Section } from '../../components/Section';
+import { useVisit } from '../../store/visit';
+import { LegalLine } from '../../components/Legal';
 import {
   facingShort,
   formatArea,
@@ -102,8 +105,8 @@ export function TowerPicker({ towers, tower, onPick, compact }: { towers: Tower[
         <span className="grid size-6 place-items-center rounded-md bg-brass-400/15 text-[11px] font-bold text-brass-300">{tower.name.replace('Tower ', '')}</span>
         {!compact && (
           <span className="leading-tight">
-            <span className="block text-[12.5px] font-semibold text-white">{tower.name}</span>
-            <span className="block text-[10.5px] text-white/50">{tower.floors.length} floors</span>
+            <span className="block text-[12.5px] font-semibold whitespace-nowrap text-white">{tower.name}</span>
+            <span className="hidden text-[10.5px] whitespace-nowrap text-white/50 lg:block">{tower.floors.length} floors</span>
           </span>
         )}
         <Chevron dir="down" className="ml-0.5 text-white/50" />
@@ -144,7 +147,7 @@ export function FloorPager({ n, total, onFloor, compact }: { n: number; total: n
       <span className="flex items-baseline gap-1.5 text-white/55">
         <span className={compact ? 'text-[11px]' : 'text-[12px]'}>Floor</span>
         <FloorNumber n={n} className={`font-display leading-none text-white tabular-nums ${compact ? 'text-[22px]' : 'text-[26px]'}`} />
-        <span className={compact ? 'text-[11px]' : 'text-[12px]'}>of {total}</span>
+        <span className={`whitespace-nowrap ${compact ? 'text-[11px]' : 'hidden text-[12px] lg:inline'}`}>of {total}</span>
       </span>
       <span className="flex gap-1.5">
         <RoundButton label="Floor below" disabled={n <= 1} onClick={() => onFloor(n - 1)}>
@@ -165,12 +168,13 @@ function Filters({ shown, onToggle, onReset }: { shown: Set<UnitStatus>; onToggl
     <div ref={p.ref} className="relative">
       <button
         onClick={() => p.setOpen(!p.open)}
+        aria-label="Filters"
         className="flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 text-[12.5px] font-medium text-white/85 transition-colors hover:border-white/20"
       >
         <svg width="14" height="14" viewBox="0 0 14 14" className="text-white/60">
           <path d="M2 3.5h10M4 7h6M6 10.5h2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
-        Filters
+        <span className="hidden lg:inline">Filters</span>
         {n > 0 && <span className="grid size-4.5 place-items-center rounded-full bg-brass-400 text-[10px] font-bold text-ink-950">{n}</span>}
         <Chevron dir="down" className="text-white/45" />
       </button>
@@ -225,11 +229,11 @@ export function Toolbar({
   onResetStatus: () => void;
 }) {
   return (
-    <div className="flex h-[72px] shrink-0 items-center gap-4 px-6">
+    <div className="flex h-[72px] shrink-0 items-center gap-3 px-4 lg:gap-4 lg:px-6">
       <TowerPicker towers={towers} tower={tower} onPick={onTower} />
-      <span className="h-7 w-px bg-white/10" />
+      <span className="hidden h-7 w-px bg-white/10 lg:block" />
       <FloorPager n={n} total={tower.floors.length} onFloor={onFloor} />
-      <div className="ml-auto flex items-center gap-3">
+      <div className="ml-auto flex shrink-0 items-center gap-3">
         <ul className="hidden items-center gap-3.5 text-[11.5px] text-white/60 xl:flex">
           {(['available', 'hold', 'sold'] as UnitStatus[]).map((st) => (
             <li key={st} className="flex items-center gap-1.5">
@@ -239,12 +243,13 @@ export function Toolbar({
           ))}
         </ul>
         <Filters shown={shown} onToggle={onToggleStatus} onReset={onResetStatus} />
-        <a
-          href="#"
-          className="flex h-10 items-center rounded-xl bg-brass-400 px-4 text-[12px] font-bold tracking-[0.06em] text-ink-950 transition-colors hover:bg-brass-300"
+        <button
+          type="button"
+          onClick={() => useVisit.getState().show()}
+          className="flex h-10 items-center rounded-xl bg-brass-400 px-4 text-[12px] font-bold tracking-[0.06em] whitespace-nowrap text-ink-950 transition-colors hover:bg-brass-300"
         >
           Book a visit
-        </a>
+        </button>
       </div>
     </div>
   );
@@ -258,150 +263,207 @@ function HomeTile({ h, on, onHover, onOpen }: { h: Home; on: boolean; onHover: (
       onPointerEnter={() => onHover(h.slotCode)}
       onFocus={() => onHover(h.slotCode)}
       onClick={() => onOpen(h)}
-      className={`w-full rounded-2xl border p-3.5 text-left transition-colors ${
-        on ? 'border-brass-300/45 bg-white/[0.07]' : 'border-white/8 bg-white/[0.025] hover:border-white/15'
+      className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors ${
+        on ? 'border-brass-300/55 bg-white/[0.11]' : 'border-white/[0.09] bg-white/[0.04] hover:border-white/20 hover:bg-white/[0.07]'
       }`}
     >
       <span className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-white/55 tabular-nums">
-          {h.type.name} · {formatArea(h.type.carpetArea)}
-        </span>
+        <span className="font-display text-[17px] leading-tight text-white">Home {h.id}</span>
         <Chip status={h.status} />
       </span>
-      <span className="mt-1 block font-display text-[19px] leading-tight text-white">Home {h.id}</span>
-      <span className="mt-2.5 flex items-center gap-2.5">
-        <span className="grid size-7 shrink-0 place-items-center rounded-full border border-white/12 bg-white/[0.04] text-[9.5px] font-bold text-white/75">
-          {facingShort(h.facing)}
-        </span>
-        <span className="min-w-0 flex-1 leading-tight">
-          <span className="block truncate text-[12px] text-white/85">{h.side}</span>
-          <span className="block text-[10.5px] text-white/45">Faces {h.facing}</span>
-        </span>
+      <span className="mt-0.5 block text-[11.5px] text-white/70 tabular-nums">
+        {h.type.name} · {formatArea(h.type.carpetArea)} · {h.side}
+      </span>
+      <span className="mt-2 flex items-center justify-between gap-2">
+        <span className="text-[11px] text-white/60">Faces {h.facing}</span>
         {h.status === 'sold' ? (
           h.freeOn !== null ? (
-            <span className="shrink-0 text-[11.5px] font-medium text-brass-300">Free on {h.freeOn} →</span>
+            <span className="text-[11.5px] font-semibold text-brass-300">Free on floor {h.freeOn} →</span>
           ) : (
-            <span className="shrink-0 text-[11.5px] text-white/40">Sold out</span>
+            <span className="text-[11.5px] text-white/50">Sold out</span>
           )
         ) : (
-          <span className="shrink-0 text-[14px] font-semibold text-white tabular-nums">{formatINR(h.price)}</span>
+          <span className="text-[13.5px] font-semibold text-white tabular-nums">{formatINR(h.price)}</span>
         )}
       </span>
     </button>
   );
 }
 
-/** Left panel: brand, the homes on this floor as cards, and quick filters by type. */
+/** A checkbox row: brass box, a colour dot, the label and a count. */
+function Check({ on, dot, label, note, onClick }: { on: boolean; dot: string; label: string; note?: string; onClick: () => void }) {
+  return (
+    <button role="checkbox" aria-checked={on} onClick={onClick} className="flex w-full items-center gap-2.5 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-white/[0.06]">
+      <span className={`grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors ${on ? 'border-brass-300 bg-brass-400 text-ink-950' : 'border-white/35 bg-white/[0.04]'}`}>
+        {on && (
+          <svg width="9" height="9" viewBox="0 0 10 10">
+            <path d="M2 5.2 4.2 7.3 8 3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        )}
+      </span>
+      <span className="size-2 shrink-0 rounded-full" style={{ background: dot }} />
+      <span className={`min-w-0 flex-1 truncate text-[12.5px] ${on ? 'text-white' : 'text-white/60'}`}>{label}</span>
+      {note && <span className="shrink-0 text-[11px] text-white/55 tabular-nums">{note}</span>}
+    </button>
+  );
+}
+
+const ICON = {
+  homes: (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+      <path d="M2.5 14V5.5L8 2l5.5 3.5V14" />
+      <path d="M6 14v-3.5h4V14M5 7.5h1.5M9.5 7.5H11" strokeLinecap="round" />
+    </svg>
+  ),
+  types: (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+      <path d="M8 2 14 5 8 8 2 5Z" />
+      <path d="m2 8 6 3 6-3M2 11l6 3 6-3" strokeLinecap="round" />
+    </svg>
+  ),
+  status: (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="m5.6 8.2 1.7 1.7 3.2-3.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  floor: (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 8h5.5V2.5M8 8v5.5" />
+    </svg>
+  ),
+};
+
+const TYPE_DOT = ['#e3b873', '#8fb8e8', '#9fd3a8', '#d99ac0'];
+
+/**
+ * Left panel: brand, then folding glass sections — the homes on this floor, filters by home
+ * type and by availability, and the floor at a glance.
+ */
 export function Sidebar({
-  project,
   tower,
   summary,
   plateName,
   homes,
   active,
   types,
+  shown,
   onHover,
   onOpen,
   onBack,
-  onToggleType,
-  onClearTypes,
+  onTypes,
+  onToggleStatus,
 }: {
-  project: Project;
+  project?: Project;
   tower: Tower;
   summary: FloorSummary;
   plateName: string;
   homes: Home[];
   active: string | null;
-  /** Home types on this floor, and whether each is picked. */
+  /** Home types on this floor, and whether each is picked (none picked: all shown). */
   types: { id: string; name: string; on: boolean }[];
+  shown: Set<UnitStatus>;
   onHover: (code: string | null) => void;
   onOpen: (h: Home) => void;
   onBack: () => void;
-  onToggleType: (id: string) => void;
-  onClearTypes: () => void;
+  /** The home types to show only (empty: all). */
+  onTypes: (ids: string[]) => void;
+  onToggleStatus: (s: UnitStatus) => void;
 }) {
   const [tab, setTab] = useState<'all' | 'open'>('all');
   const open = homes.filter((h) => h.status === 'available');
   const list = tab === 'all' ? homes : open;
+  const none = !types.some((t) => t.on);
+  const visible = (id: string) => none || types.find((t) => t.id === id)?.on;
+  const toggleType = (id: string) => {
+    const next = types.filter((t) => (t.id === id ? !visible(t.id) : visible(t.id))).map((t) => t.id);
+    onTypes(next.length === types.length ? [] : next);
+  };
+  const from = Math.min(...homes.filter((h) => h.status === 'available').map((h) => h.price));
   return (
-    <div className="flex h-full w-[304px] flex-col p-5">
-      <a href="/" className="flex items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/[0.05]">
-          <span className="pl-[0.08em] font-display text-[14px] tracking-[0.08em] text-brass-300">{project.branding.monogram}</span>
-        </span>
-        <span className="leading-none">
-          <span className="block font-display text-[15px] tracking-[0.2em] text-white uppercase">{project.branding.wordmark}</span>
-          <span className="mt-1.5 block text-[9.5px] tracking-[0.26em] text-white/55 uppercase">
-            {project.name} · {project.city}
-          </span>
-        </span>
-      </a>
+    <div className="flex h-full w-[304px] flex-col p-4">
       <button
         onClick={onBack}
-        className="group mt-6 flex items-center gap-2 self-start text-[10.5px] font-semibold tracking-[0.2em] text-white/65 uppercase transition-colors hover:text-brass-300"
+        className="group mt-1 mb-4 flex items-center gap-2 self-start px-1 text-[10.5px] font-semibold tracking-[0.2em] text-white/70 uppercase transition-colors hover:text-brass-300"
       >
         <span className="transition-transform duration-300 group-hover:-translate-x-0.5">←</span> Back to the tower
       </button>
 
-      <div className="mt-5 flex border-b border-white/10">
-        {(
-          [
-            ['all', 'All homes', homes.length],
-            ['open', 'Available', open.length],
-          ] as const
-        ).map(([k, label, count]) => (
-          <button
-            key={k}
-            onClick={() => setTab(k)}
-            className={`relative -mb-px flex items-center gap-2 px-1 pb-3 text-[12.5px] font-semibold transition-colors first:mr-5 ${
-              tab === k ? 'text-brass-300' : 'text-white/55 hover:text-white/80'
-            }`}
-          >
-            {label}
-            <span className={`rounded-md px-1.5 py-px text-[10px] ${tab === k ? 'bg-brass-400/15' : 'bg-white/8'}`}>{count}</span>
-            {tab === k && <motion.span layoutId="floor-tab" className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-brass-300" />}
-          </button>
-        ))}
-      </div>
-      <p className="mt-3 flex justify-between text-[11px] text-white/45">
-        <span>
-          {tower.name} · {plateName}
-        </span>
-        <span>
-          {summary.available} of {summary.total} free
-        </span>
-      </p>
+      <div className="scroll-thin -mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 pb-2">
+        <Section icon={ICON.homes} title="Homes" aside={<span className="text-[11px] text-white/60 tabular-nums">{summary.available} of {summary.total} free</span>}>
+          <div className="mb-2.5 grid grid-cols-2 gap-1 rounded-lg bg-black/20 p-1">
+            {(
+              [
+                ['all', 'All', homes.length],
+                ['open', 'Available', open.length],
+              ] as const
+            ).map(([k, label, count]) => (
+              <button
+                key={k}
+                onClick={() => setTab(k)}
+                className={`relative rounded-md py-1.5 text-[12px] font-semibold transition-colors ${tab === k ? 'text-ink-950' : 'text-white/70 hover:text-white'}`}
+              >
+                {tab === k && <motion.span layoutId="floor-tab" className="absolute inset-0 rounded-md bg-brass-400" transition={{ duration: 0.3, ease: EASE }} />}
+                <span className="relative">
+                  {label} · {count}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="space-y-2" onPointerLeave={() => onHover(null)}>
+            {list.map((h) => (
+              <HomeTile key={h.id} h={h} on={active === h.slotCode} onHover={onHover} onOpen={onOpen} />
+            ))}
+            {!list.length && <p className="rounded-xl border border-white/10 px-4 py-5 text-center text-[12.5px] text-white/60">No homes available on this floor</p>}
+          </div>
+        </Section>
 
-      <div className="-mx-1 mt-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto px-1 pb-2" onPointerLeave={() => onHover(null)}>
-        {list.map((h) => (
-          <HomeTile key={h.id} h={h} on={active === h.slotCode} onHover={onHover} onOpen={onOpen} />
-        ))}
-        {!list.length && <p className="rounded-2xl border border-white/8 px-4 py-6 text-center text-[12.5px] text-white/50">No homes available on this floor</p>}
-      </div>
+        <Section icon={ICON.types} title="Home types">
+          {types.map((t, i) => {
+            const ofType = homes.filter((h) => h.unitTypeId === t.id);
+            return (
+              <Check
+                key={t.id}
+                on={!!visible(t.id)}
+                dot={TYPE_DOT[i % TYPE_DOT.length]}
+                label={`${t.name} · ${ofType[0] ? formatArea(ofType[0].type.carpetArea) : ''}`}
+                note={`${ofType.length} ${ofType.length === 1 ? 'home' : 'homes'}`}
+                onClick={() => toggleType(t.id)}
+              />
+            );
+          })}
+          <p className="mt-1.5 px-1 text-[10.5px] text-white/50">Unticked types are dimmed on the plan</p>
+        </Section>
 
-      <div className="mt-3 border-t border-white/10 pt-4">
-        <div className="flex items-center justify-between">
-          <p className="text-[12.5px] font-semibold text-white">Home types</p>
-          {types.some((t) => t.on) && (
-            <button onClick={onClearTypes} className="text-[11.5px] font-medium text-brass-300">
-              Clear
-            </button>
-          )}
-        </div>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {types.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => onToggleType(t.id)}
-              className={`rounded-lg border px-2.5 py-1 text-[11.5px] transition-colors ${
-                t.on ? 'border-brass-300/60 bg-brass-400/15 text-brass-300' : 'border-white/10 bg-white/[0.04] text-white/70 hover:text-white'
-              }`}
-            >
-              {t.name}
-            </button>
+        <Section icon={ICON.status} title="Availability">
+          {(['available', 'hold', 'sold'] as UnitStatus[]).map((st) => (
+            <Check key={st} on={shown.has(st)} dot={RING[st]} label={STATUS_LABEL[st]} note={`${homes.filter((h) => h.status === st).length}`} onClick={() => onToggleStatus(st)} />
           ))}
-        </div>
-        <p className="mt-4 text-[10px] text-white/35">Sample availability and prices</p>
+        </Section>
+
+        <Section icon={ICON.floor} title="This floor">
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2.5 text-[12px]">
+            <div>
+              <dt className="text-[10px] tracking-[0.12em] text-white/55 uppercase">Tower</dt>
+              <dd className="mt-0.5 text-white">{tower.name}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-[0.12em] text-white/55 uppercase">Plan</dt>
+              <dd className="mt-0.5 truncate text-white">{plateName}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-[0.12em] text-white/55 uppercase">Homes</dt>
+              <dd className="mt-0.5 text-white tabular-nums">{summary.total} a floor</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] tracking-[0.12em] text-white/55 uppercase">From</dt>
+              <dd className="mt-0.5 text-white tabular-nums">{Number.isFinite(from) ? formatINR(from) : '—'}</dd>
+            </div>
+          </dl>
+        </Section>
+        <p className="px-1 pt-1 text-[10px] text-white/45">Sample availability and prices</p>
+        <LegalLine className="px-1" />
       </div>
     </div>
   );
@@ -578,6 +640,14 @@ export function MobileSheet({
           </li>
         ))}
       </ul>
+      <button
+        type="button"
+        onClick={() => useVisit.getState().show(picked?.id ?? null)}
+        className="mt-2 flex h-11 w-full items-center justify-center rounded-xl bg-white/10 text-[12.5px] font-semibold text-white transition-colors hover:bg-white/16"
+      >
+        Book a visit
+      </button>
+      <LegalLine className="mt-2 px-1 text-center" />
     </motion.div>
   );
 }

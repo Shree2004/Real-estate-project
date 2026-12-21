@@ -10,8 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource-variable/fraunces": "^5.3.2",
-    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource-variable/karla": "^5.3.1",
+    "@fontsource/prata": "^5.3.1",
     "@re/shared": "*",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",

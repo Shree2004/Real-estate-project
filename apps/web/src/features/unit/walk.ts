@@ -1,142 +1,26 @@
-import { bounds, contains, innerPoint, outlineSide, type LayoutRoom, type Opening, type Pt, type Side, type UnitLayout } from '@re/shared';
+import { bounds, contains, innerPoint, liftOf, type LayoutRoom, type Opening, type Pt, type UnitLayout } from '@re/shared';
 
 /**
- * S4 — standing inside a home. Each room is a 360° photo (an equirectangular
- * panorama), turned so the photo's window or door lines up with the room's
- * real window or door in the traced layout. Arrows on the floor lead through
- * the real doorways to the next rooms.
- *
- * The photo is a layer: its window glass is cut out, and through it you see
- * the real view for the floor you are on (see outlook.ts). One sample-flat
- * photo serves every floor; only the view behind the glass changes.
- *
- * The photos here are free sample interiors (Poly Haven, CC0) shared by room
- * type; photos of the builder's sample flat drop in the same way.
+ * S4 — standing inside a home, one room at a time, as you'd first see it: just inside its
+ * door on the way in from the front door. Each room is a photoreal render from there (made
+ * offline from the plan; see tools/render). Doorways in view lead on to the next rooms.
+ * Balconies are seen through their glass doors but are not places to stand.
  */
 
-/** Times of day a photo can be taken at, in slider order. */
-export const STOPS = ['morning', 'day', 'sunset', 'night'] as const;
-export type Stop = (typeof STOPS)[number];
-
-/** One photo, with a small copy that shows at once while the sharp one loads. */
-export interface Shot {
-  src: string;
-  small: string;
-}
-
-/**
- * A window's glass, as points 0–1 across and down the photo; `clear` below 1
- * for sheer curtains or blinds. With `outside`, it is not cut: what shows
- * through it (the flat's own balcony, below its railing) stays, toned as
- * outdoors for the time of day.
- */
-export interface Glass {
-  pts: [number, number][];
-  clear?: number;
-  outside?: boolean;
-  /** A railing in front of the view: drawn as frosted glass over it, so the photo's old scenery doesn't show through the bars. */
-  rail?: boolean;
-}
-
-export interface Pano {
-  /** The same spot shot at different times; `day` always. Missing times are toned from the nearest. */
-  shots: { day: Shot } & Partial<Record<Stop, Shot>>;
-  /** Where the photo's main window (view) and door are, as 0–1 across the image. */
-  view?: number;
-  door: number;
-  /** Window glass to cut out, for the floor's own view behind it. */
-  windows?: Glass[];
-}
-
-export const shot = (path: string): Shot => ({ src: `/pano/${path}.jpg`, small: `/pano/${path}-s.jpg` });
-
-/** Glass outline from pixel points on the 1024×512 preview. */
-const glass = (clear: number, ...px: [number, number][]): Glass => ({ pts: px.map(([x, y]) => [x / 1024, y / 512]), clear });
-/** The flat's own balcony seen through the glass, below the cut. */
-const beyond = (...px: [number, number][]): Glass => ({ ...glass(1, ...px), outside: true });
-/** The railing between the cut glass and the balcony floor. */
-const rail = (...px: [number, number][]): Glass => ({ ...glass(1, ...px), rail: true });
-
-const pano = (id: string, door: number, view?: number, windows?: Glass[]): Pano => ({ shots: { day: shot(id) }, door, view, windows });
-
-export const PANOS = {
-  // Glass doors onto a balcony are cut down to the top of its railing: the flat's own balcony stays.
-  living: pano('living', 0.1, 0.47, [
-    glass(1, [369, 197], [384, 192], [384, 261], [369, 261]),
-    glass(1, [388, 180], [404, 172], [420, 167], [420, 261], [388, 261]),
-    glass(1, [434, 150], [475, 141], [515, 136], [515, 261], [434, 261]),
-    glass(1, [545, 137], [588, 135], [630, 138], [630, 154], [545, 154]),
-    glass(1, [545, 171], [630, 171], [630, 219], [545, 219]),
-    glass(1, [545, 238], [630, 238], [630, 261], [545, 261]),
-    glass(1, [246, 206], [284, 203], [322, 201], [322, 300], [246, 300]),
-    rail([369, 261], [384, 261], [384, 327], [369, 323]),
-    rail([388, 261], [420, 261], [420, 330], [388, 328]),
-    rail([434, 261], [515, 261], [515, 334], [434, 332]),
-    rail([545, 261], [630, 261], [630, 289], [545, 289]),
-    rail([545, 311], [630, 311], [630, 345], [545, 345]),
-    beyond([369, 323], [384, 327], [384, 335], [369, 322]),
-    beyond([388, 328], [420, 330], [420, 362], [388, 345]),
-    beyond([434, 332], [515, 334], [515, 393], [434, 386]),
-    beyond([545, 345], [630, 345], [630, 392], [545, 393]),
-  ]),
-  masterBed: pano('master-bed', 0.99, 0.62, [glass(1, [584, 234], [640, 233], [697, 236], [697, 279], [584, 279]), rail([584, 279], [697, 279], [697, 300], [584, 303]), beyond([584, 303], [697, 300], [697, 330], [584, 333])]),
-  bedroom: pano('bedroom', 0.13, 0.6, [
-    glass(0.45, [526, 152], [580, 146], [640, 150], [640, 362], [526, 366]),
-    glass(0.45, [660, 156], [712, 162], [712, 350], [660, 356]),
-  ]),
-  kitchen: pano('kitchen', 0.92, 0.41, [
-    glass(1, [377, 186], [420, 176], [462, 173], [462, 290], [377, 290]),
-    beyond([377, 290], [462, 290], [462, 305], [377, 302]),
-    glass(0.3, [566, 170], [640, 166], [711, 170], [711, 233], [566, 233]),
-  ]),
-  bath: pano('bath', 0.56),
-  masterBath: pano('master-bath', 0.83, 0.57, [glass(1, [531, 214], [580, 212], [628, 216], [628, 263], [531, 266])]),
-  foyer: pano('foyer', 0.52, 0.68, [
-    glass(1, [464, 224], [489, 223], [489, 291], [464, 291]),
-    glass(1, [590, 223], [615, 224], [615, 291], [590, 291]),
-    glass(1, [671, 210], [700, 207], [729, 206], [729, 306], [671, 300]),
-    glass(1, [44, 233], [84, 233], [84, 268], [44, 268]),
-  ]),
-  study: pano('study', 0.59, 0.2, [
-    glass(1, [8, 208], [56, 204], [104, 201], [104, 278], [8, 282]),
-    glass(1, [136, 199], [180, 201], [224, 205], [224, 282], [136, 280]),
-    glass(1, [293, 207], [336, 204], [378, 203], [378, 302], [293, 302]),
-    glass(1, [388, 203], [418, 205], [418, 300], [388, 302]),
-    glass(1, [826, 206], [895, 202], [964, 208], [964, 302], [826, 306]),
-  ]),
-} satisfies Record<string, Pano>;
-
-/** The photo for a room; null for a balcony or terrace with no photo yet (it is built in 3D instead). */
-export function panoFor(room: LayoutRoom): Pano | null {
-  const master = /master/i.test(room.name);
-  switch (room.kind) {
-    case 'bedroom':
-      return master ? PANOS.masterBed : PANOS.bedroom;
-    case 'bath':
-      return master ? PANOS.masterBath : PANOS.bath;
-    case 'kitchen':
-      return PANOS.kitchen;
-    case 'living':
-      return PANOS.living;
-    case 'study':
-      return PANOS.study;
-    case 'outdoor':
-      return null;
-    default:
-      return PANOS.foyer;
-  }
-}
-
-/** Rooms then balconies and terraces: every place you can stand. */
-export const spacesOf = (layout: UnitLayout): LayoutRoom[] => [...layout.rooms, ...layout.outdoor];
+/** The places you can stand: the rooms, not the balconies. */
+export const spacesOf = (layout: UnitLayout): LayoutRoom[] => layout.rooms;
 
 // ---------------------------------------------------------------- addresses
 
-/** URL names for the places you can stand ("master-bed", "bath-2", "balcony"), rooms first. */
+/** URL names for the rooms ("master-bedroom", "toilet-2"). */
 export function roomSlugs(layout: UnitLayout): string[] {
   const seen = new Map<string, number>();
   return spacesOf(layout).map((r) => {
-    const base = r.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'room';
+    const base =
+      r.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'room';
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     return n === 1 ? base : `${base}-${n}`;
@@ -151,22 +35,14 @@ export function roomSlugs(layout: UnitLayout): string[] {
  */
 export const bearing = ([x1, y1]: Pt, [x2, y2]: Pt) => Math.atan2(x2 - x1, -(y2 - y1));
 
-/**
- * Where to stand in a room. On a balcony, just outside the door with the
- * deck and railing ahead of you, the way you'd step out onto one.
- */
-export function standAt(room: LayoutRoom, layout?: UnitLayout): Pt {
-  if (room.kind !== 'outdoor' || !layout) return innerPoint(room.outline);
-  const B = bounds(room.outline);
-  const [W, H] = layout.size;
-  const near = 0.6;
-  const back = Math.min(1.3, Math.min(B.w, B.h) / 2);
-  if (B.y + B.h <= near) return [B.x + B.w / 2, B.y + B.h - back];
-  if (B.y >= H - near) return [B.x + B.w / 2, B.y + back];
-  if (B.x + B.w <= near) return [B.x + B.w - back, B.y + B.h / 2];
-  if (B.x >= W - near) return [B.x + back, B.y + B.h / 2];
-  return innerPoint(room.outline);
-}
+const segDist = ([px, py]: Pt, [ax, ay]: Pt, [bx, by]: Pt) => {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+};
+
+const TALL = new Set(['wardrobe', 'crockery', 'fridge', 'appliance', 'tallCabinet', 'plantTall', 'shower']);
 
 const mid = (o: Opening): Pt => [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2];
 const width = (o: Opening) => Math.hypot(o.b[0] - o.a[0], o.b[1] - o.a[1]);
@@ -183,34 +59,40 @@ export function sidesOf(layout: UnitLayout, o: Opening): [number, number] {
 }
 
 export interface Exit {
-  /** Index into rooms then outdoor spaces. */
+  /** Index into the rooms. */
   to: number;
   kind: Opening['kind'];
   /** Compass bearing from where you stand to the doorway. */
   yaw: number;
+  /** How far the doorway is, in feet, and where it is: its middle and its two sides. */
+  dist: number;
+  at: Pt;
+  ends: [Pt, Pt];
   label: string;
 }
 
-/** Doorways out of a room: one per neighbouring room, nearest doorway first. */
-export function exitsOf(layout: UnitLayout, index: number): Exit[] {
-  const all = [...layout.rooms, ...layout.outdoor];
-  const here = standAt(all[index], layout);
+/** Doorways out of a room into the next rooms, as seen from where you stand: one per neighbour, the nearest doorway. */
+export function exitsOf(layout: UnitLayout, index: number, here: Pt): Exit[] {
+  const rooms = layout.rooms;
   const best = new Map<number, { o: Opening; d: number }>();
   for (const o of layout.openings) {
-    if (o.kind === 'window' || o.kind === 'entry') continue;
+    if (o.kind === 'window' || o.kind === 'entry' || o.kind === 'slider') continue;
     const [a, b] = sidesOf(layout, o);
     const other = a === index ? b : b === index ? a : -2;
-    if (other < 0) continue;
+    if (other < 0 || other >= rooms.length) continue;
     const m = mid(o);
     const d = Math.hypot(m[0] - here[0], m[1] - here[1]);
     const prev = best.get(other);
     if (!prev || d < prev.d) best.set(other, { o, d });
   }
-  const exits = [...best.entries()].map(([to, { o }]) => ({
+  const exits = [...best.entries()].map(([to, { o, d }]) => ({
     to,
     kind: o.kind,
     yaw: bearing(here, mid(o)),
-    label: all[to].kind === 'outdoor' ? `Step onto ${all[to].name.toLowerCase()}` : all[to].name,
+    dist: d,
+    at: mid(o),
+    ends: [o.a, o.b] as [Pt, Pt],
+    label: rooms[to].name,
   }));
   // Keep arrows that point almost the same way from sitting on each other.
   exits.sort((p, q) => p.yaw - q.yaw);
@@ -224,120 +106,240 @@ export function exitsOf(layout: UnitLayout, index: number): Exit[] {
   return exits;
 }
 
-export interface ViewOut {
-  yaw: number;
-  side: Side;
-}
-
-/** The windows of a room, one per side of the building they look out on. */
-export function viewsOf(layout: UnitLayout, index: number): ViewOut[] {
-  const room = spacesOf(layout)[index];
-  if (!room) return [];
-  const here = standAt(room, layout);
-  const b = bounds(room.outline);
-  const out = new Map<Side, { yaw: number; w: number }>();
-  for (const o of layout.openings) {
-    if (o.kind !== 'window' && o.kind !== 'slider') continue;
-    const side = outlineSide(layout, o.a, o.b);
-    const [mx, my] = mid(o);
-    const touches = mx >= b.x - 0.5 && mx <= b.x + b.w + 0.5 && my >= b.y - 0.5 && my <= b.y + b.h + 0.5;
-    if (!side || !touches) continue;
-    // The window must be on this room's own wall, not a neighbour's.
-    const [s1, s2] = sidesOf(layout, o);
-    if (s1 !== index && s2 !== index) continue;
-    const w = width(o);
-    if ((out.get(side)?.w ?? 0) < w) out.set(side, { yaw: bearing(here, [mx, my]), w });
-  }
-  return [...out.entries()].map(([side, { yaw }]) => ({ side, yaw }));
-}
-
 export const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-/** The direction of a point on the photo (0–1 across it) before the photo is turned. */
-export const photoYaw = (u: number) => 2 * Math.PI * (u - 0.75);
+const orient = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+const crosses = (p: Pt, q: Pt, c: Pt, d: Pt) => orient(p, q, c) * orient(p, q, d) < -1e-9 && orient(c, d, p) * orient(c, d, q) < -1e-9;
 
 /**
- * How far to turn a room's photo so it lines up with the room: its window
- * with the room's widest window or balcony door, else its door with the
- * room's main door (the front door, for the foyer).
+ * The part of a doorway you can see from where you stand, as near its middle as may be; null
+ * when it's round a corner (the room's own walls are in the way).
  */
-export function photoTurn(layout: UnitLayout, index: number): { turn: number; facing: number } {
-  const room = spacesOf(layout)[index];
-  const p = panoFor(room) ?? PANOS.living;
-  const here = standAt(room, layout);
-  const touching = layout.openings
-    .map((o) => ({ o, s: sidesOf(layout, o) }))
-    .filter(({ s }) => s[0] === index || s[1] === index);
-  const entry = layout.openings.find((o) => o.kind === 'entry' && contains(room.outline, nudgeIn(o, room)));
-  const glass = touching.filter(({ o }) => o.kind === 'slider' || o.kind === 'window').sort((a, b) => Number(b.o.kind === 'slider') - Number(a.o.kind === 'slider') || width(b.o) - width(a.o))[0]?.o;
-  const doors = touching.filter(({ o }) => o.kind === 'door' || o.kind === 'open');
-  const other = (s: [number, number]) => (s[0] === index ? s[1] : s[0]);
-  const door =
-    doors.sort((a, b) => Number(layout.rooms[other(a.s)]?.kind === 'bath') - Number(layout.rooms[other(b.s)]?.kind === 'bath') || width(b.o) - width(a.o))[0]?.o;
-
-  let target: { at: Pt; u: number } | null = null;
-  if (room.kind === 'outdoor') {
-    // On a balcony: face out, away from the home.
-    const out = glass ?? door;
-    const yaw = out ? bearing(mid(out), here) : 0;
-    return { turn: 0, facing: yaw };
+export function sightOf(room: LayoutRoom, here: Pt, e: Exit): Pt | null {
+  const [a, b] = e.ends;
+  const walls = room.outline.map((q, i) => [q, room.outline[(i + 1) % room.outline.length]] as [Pt, Pt]).filter(([c, d]) => segDist(e.at, c, d) > 0.05);
+  for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88]) {
+    const p: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    if (!walls.some(([c, d]) => crosses(here, p, c, d))) return p;
   }
-  if (room.kind === 'foyer' && entry) target = { at: mid(entry), u: p.door };
-  else if (glass && p.view !== undefined) target = { at: mid(glass), u: p.view };
-  else if (door) target = { at: mid(door), u: p.door };
-  else if (entry) target = { at: mid(entry), u: p.door };
-  if (!target) return { turn: 0, facing: 0 };
-  const yaw = bearing(here, target.at);
-  // Look at the view when there is one, else into the room away from the door.
-  const facing = glass ? bearing(here, mid(glass)) : yaw + Math.PI;
-  return { turn: photoYaw(target.u) - yaw, facing };
+  return null;
 }
 
-/** Which way the home looks out: from its living room through its main glass. */
-export function homeFacing(layout: UnitLayout): number {
-  const i = layout.rooms.findIndex((r) => r.kind === 'living');
-  return photoTurn(layout, Math.max(0, i)).facing;
+// ---------------------------------------------------------------- views from the doorway
+
+export interface DoorView {
+  /** The room you come in from (−1: from outside, through the front door) and by which opening. */
+  from: number;
+  via: Opening;
+  /** Where you stand, just inside that opening, at eye height. */
+  at: Pt;
+  /** The bearing the view is centred on, and how far round it reaches in all (radians). */
+  yaw: number;
+  span: number;
+  /** Which way to face on arriving (within the span): into the room, or for a passage, on into the home. */
+  look: number;
 }
 
-/** The entry opening lies on the home's outline; step a little inside to find its room. */
-function nudgeIn(o: Opening, room: LayoutRoom): Pt {
-  const [mx, my] = mid(o);
-  const len = width(o) || 1;
-  const nx = -(o.b[1] - o.a[1]) / len;
-  const ny = (o.b[0] - o.a[0]) / len;
-  const p: Pt = [mx + nx * 0.9, my + ny * 0.9];
-  return contains(room.outline, p) ? p : [mx - nx * 0.9, my - ny * 0.9];
-}
-
-// ---------------------------------------------------------------- light
-
-export const LIGHTS = ['Morning', 'Day', 'Sunset', 'Night'] as const;
+const views = new WeakMap<UnitLayout, DoorView[]>();
+const SMALL = /toilet|bath|utility|kitchen/i;
 
 /**
- * For a slider position, the two times of day either side of it and how far
- * between them it is, each with the photo to show for that time: its own if
- * there is one, else the nearest that exists (to be toned to the time).
+ * Each room as you'd first see it: standing just inside the door you come in by on the way
+ * from the front door, looking into the room. Small rooms (toilets, utility, kitchen) show
+ * about 180° round from there, the others about 270°.
  */
-export function blendAt<T>(shots: Partial<Record<Stop, T>> & { day: T }, t: number) {
-  const i = Math.max(0, Math.min(2, Math.floor(t)));
-  const k = Math.max(0, Math.min(1, t - i));
-  const pick = (stop: number) => {
-    const order = [stop, ...[1, 2, 3, 0].filter((s) => s !== stop).sort((a, b) => Math.abs(a - stop) - Math.abs(b - stop))];
-    for (const s of order) {
-      const x = shots[STOPS[s]];
-      if (x) return { shot: x, at: s, own: s === stop };
+export function doorViews(layout: UnitLayout): DoorView[] {
+  const known = views.get(layout);
+  if (known) return known;
+  const rooms = layout.rooms;
+  const out: DoorView[] = [];
+  const entry = layout.openings.find((o) => o.kind === 'entry');
+  const start = entry ? sidesOf(layout, entry).find((i) => i >= 0 && i < rooms.length) ?? 0 : 0;
+  // Walk out from the front door, room by room, through doors and open passages.
+  const parent = new Map<number, { from: number; via: Opening }>();
+  if (entry) parent.set(start, { from: -1, via: entry });
+  const queue = [start];
+  while (queue.length) {
+    const r = queue.shift()!;
+    const ways = layout.openings
+      .filter((o) => o.kind === 'door' || o.kind === 'open')
+      .map((o) => ({ o, s: sidesOf(layout, o) }))
+      .filter(({ s }) => s.includes(r))
+      // Doors before open passages, wider first.
+      .sort((p, q) => Number(p.o.kind === 'open') - Number(q.o.kind === 'open') || width(q.o) - width(p.o));
+    for (const { o, s } of ways) {
+      const next = s[0] === r ? s[1] : s[0];
+      if (next < 0 || next >= rooms.length || parent.has(next)) continue;
+      parent.set(next, { from: r, via: o });
+      queue.push(next);
     }
-    return { shot: shots.day, at: 1, own: stop === 1 };
-  };
-  return { from: { stop: i, ...pick(i) }, to: { stop: i + 1, ...pick(i + 1) }, k };
+  }
+  rooms.forEach((room, ri) => {
+    const p = parent.get(ri) ?? (entry ? { from: -1, via: entry } : null);
+    const B = bounds(room.outline);
+    const centre = innerPoint(room.outline);
+    if (!p) {
+      out[ri] = { from: -1, via: layout.openings[0], at: centre, yaw: 0, span: Math.PI * 1.5, look: 0 };
+      return;
+    }
+    const m = mid(p.via);
+    const L = width(p.via) || 1;
+    let n: Pt = [-(p.via.b[1] - p.via.a[1]) / L, (p.via.b[0] - p.via.a[0]) / L];
+    if (!contains(room.outline, [m[0] + n[0] * 0.5, m[1] + n[1] * 0.5])) n = [-n[0], -n[1]];
+    // How deep the room is straight in from the doorway.
+    let depth = 0.5;
+    while (depth < Math.max(B.w, B.h) && contains(room.outline, [m[0] + n[0] * (depth + 0.25), m[1] + n[1] * (depth + 0.25)])) depth += 0.25;
+    // Just inside the doorway, stepping in further or a little aside until clear of the
+    // walls and the furniture (a camera inside a cabinet sees nothing).
+    // (Doors open into the room are swung right back in its render, so their leaves are no obstacle.)
+    const things = (layout.furniture ?? []).filter((f) => liftOf(f)[0] < 6.2 && f.kind !== 'rug' && contains(room.outline, [f.x + f.w / 2, f.y + f.d / 2]));
+    const walls = room.outline.map((q, i) => [q, room.outline[(i + 1) % room.outline.length]] as [Pt, Pt]);
+    const clear = ([x, y]: Pt) => {
+      if (!contains(room.outline, [x, y])) return -1;
+      const wall = Math.min(...walls.map(([a, b]) => segDist([x, y], a, b)));
+      const near = Math.min(9, ...things.map((f) => Math.hypot(Math.max(f.x - x, 0, x - f.x - f.w), Math.max(f.y - y, 0, y - f.y - f.d)) - (TALL.has(f.kind) ? 0.6 : 0)));
+      return Math.min(wall - 0.8, near - 0.5);
+    };
+    // Look into the room: halfway between straight in and towards its middle.
+    const a = Math.atan2(n[0], -n[1]);
+    const yawAt = (q: Pt) => a + angleDiff(bearing(q, centre), a) * 0.5;
+    const span = SMALL.test(room.name) ? Math.PI : Math.PI * 1.5;
+    // How open the view is from a point (0–1): along each line of sight, how far the eye carries
+    // before a wall or anything standing at eye height (wardrobes, the fridge, wall cabinets).
+    // A surface a foot or two away fills the picture, so near ones count heavily against; the
+    // middle of the view, where you look first, counts double.
+    const blocks = things.filter((f) => TALL.has(f.kind) || liftOf(f)[0] >= 3);
+    const cross = (u: Pt, v: Pt) => u[0] * v[1] - u[1] * v[0];
+    const reach = (q: Pt, t: number) => {
+      const dir: Pt = [Math.sin(t), -Math.cos(t)];
+      let r = 14;
+      for (const [c, e] of walls) {
+        const ce: Pt = [e[0] - c[0], e[1] - c[1]];
+        const den = cross(dir, ce);
+        if (Math.abs(den) < 1e-9) continue;
+        const qc: Pt = [c[0] - q[0], c[1] - q[1]];
+        const k = cross(qc, ce) / den;
+        const u = cross(qc, dir) / den;
+        if (k > 1e-6 && u >= 0 && u <= 1) r = Math.min(r, k);
+      }
+      for (const f of blocks) {
+        let lo = 0;
+        let hi = r;
+        for (const [o, d, min, max] of [
+          [q[0], dir[0], f.x, f.x + f.w],
+          [q[1], dir[1], f.y, f.y + f.d],
+        ]) {
+          if (Math.abs(d) < 1e-9) {
+            if (o < min || o > max) hi = -1;
+            continue;
+          }
+          const t1 = (min - o) / d;
+          const t2 = (max - o) / d;
+          lo = Math.max(lo, Math.min(t1, t2));
+          hi = Math.min(hi, Math.max(t1, t2));
+        }
+        if (hi >= lo) r = Math.min(r, lo);
+      }
+      return r;
+    };
+    const view = (q: Pt) => {
+      const y = yawAt(q);
+      let sum = 0;
+      let all = 0;
+      for (let i = -12; i <= 12; i++) {
+        const off = (i / 12) * (span / 2);
+        const w = 1 + Math.cos(off);
+        sum += (1 - Math.exp(-reach(q, y + off) / 2.5)) * w;
+        all += w;
+      }
+      return sum / all;
+    };
+    // Just inside the doorway, stepping in or aside, for the clearest view of the room while
+    // staying near the door, and clear of the walls and the furniture.
+    const d0 = Math.min(2.6, Math.max(1.2, depth * 0.2));
+    const wide = Math.max(B.w, B.h) / 2;
+    let at: Pt = [m[0] + n[0] * d0, m[1] + n[1] * d0];
+    let best = -Infinity;
+    for (let d = d0; d <= Math.max(d0, depth * 0.6); d += 0.25)
+      for (let side = -wide; side <= wide; side += 0.5) {
+        const q: Pt = [m[0] + n[0] * d - n[1] * side, m[1] + n[1] * d + n[0] * side];
+        const c = clear(q);
+        if (c === -1) continue;
+        const score = c < 0 ? c * 10 - 100 : view(q) * 10 + Math.min(c, 0.8) - (d - d0) * 0.5 - Math.abs(side) * 0.25;
+        if (score > best) {
+          best = score;
+          at = q;
+        }
+      }
+    const yaw = yawAt(at);
+    // A foyer or hall is best seen looking on through its widest open way into the home.
+    let look = yaw;
+    if (/foyer|hall|passage|lobby/i.test(room.name)) {
+      const on = layout.openings
+        .filter((o) => o.kind === 'open' && o !== p.via && sidesOf(layout, o).includes(ri))
+        .sort((q, r) => width(r) - width(q))[0];
+      if (on) {
+        const t = bearing(at, mid(on));
+        const off = angleDiff(t, yaw);
+        const lim = span / 2 - 0.6;
+        look = yaw + Math.max(-lim, Math.min(lim, off));
+      }
+    }
+    out[ri] = { from: p.from, via: p.via, at, yaw, span, look };
+  });
+  views.set(layout, out);
+  return out;
 }
 
-/** 0 morning (8:00) · 1 day (13:00) · 2 sunset (18:00) · 3 night (21:00), and in between. */
-export function clockOf(t: number): string {
-  const stops = [8, 13, 18, 21];
-  const i = Math.min(2, Math.floor(t));
-  const h = stops[i] + (stops[i + 1] - stops[i]) * (t - i);
-  const hh = Math.floor(h);
-  const mm = Math.round((h - hh) * 60);
-  return `${String(hh + (mm === 60 ? 1 : 0)).padStart(2, '0')}:${String(mm === 60 ? 0 : mm).padStart(2, '0')}`;
+// ---------------------------------------------------------------- the renders
+
+/** How far the renders reach above and below eye level (tools/render: --lat 48). */
+export const RENDER_LAT = (48 * Math.PI) / 180;
+
+export interface RoomShot {
+  /** The room's render: a partial equirectangular panorama from its doorway, clear glass left transparent. */
+  url: string;
+  /** A small all-round render from the same spot, for walking (it fills in round the main one). */
+  fill: string;
+  /** Where you stand, in this home as placed on the floor. */
+  at: Pt;
+  /** The bearing of the render's middle, how far round it reaches, and how far up and down. */
+  yaw: number;
+  span: number;
+  lat: number;
+  /** Which way to face on arriving. */
+  look: number;
+  /** The room you come in from (−1: the front door). */
+  from: number;
+  /** The home is placed mirror-wise: show the render flipped left to right. */
+  flip: boolean;
 }
+
+/**
+ * Each room's render for a home. Renders are made once per home type, from its plan as
+ * drawn; a home placed mirror-wise on the floor sees them turned and flipped to match.
+ * `set` names the folder under /walk (the home type: "3bhk", "2bhk").
+ */
+export function roomShots(drawn: UnitLayout, set: string, mx: boolean, my: boolean): RoomShot[] {
+  const [W, H] = drawn.size;
+  const slugs = roomSlugs(drawn);
+  // A mirror across x turns bearing b to −b; across y, to π − b; both, half way round.
+  const turn = (b: number) => (mx && my ? b + Math.PI : mx ? -b : my ? Math.PI - b : b);
+  return doorViews(drawn).map((v, i) => ({
+    url: `/walk/${set}/${slugs[i]}.webp`,
+    fill: `/walk/${set}/${slugs[i]}.all.webp`,
+    at: [mx ? W - v.at[0] : v.at[0], my ? H - v.at[1] : v.at[1]],
+    yaw: turn(v.yaw),
+    span: v.span,
+    lat: RENDER_LAT,
+    look: turn(v.look),
+    from: v.from,
+    flip: mx !== my,
+  }));
+}
+
+/**
+ * What the windows look out on, by floor (tools/render/sky.py): the garden at tree height up
+ * to floor 5, then open sky over the city, the city further below from floor 20.
+ */
+export const outsideView = (floor: number) => `/walk/outside/${floor <= 5 ? 'garden' : floor < 20 ? 'sky-mid' : 'sky-high'}.jpg`;

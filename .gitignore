@@ -6,3 +6,9 @@ dist
 !.env.example
 *.log
 .vite
+
+# Offline room renders: downloaded assets and intermediate files
+tools/render/cache/
+
+# Python bytecode from the render tools
+__pycache__/

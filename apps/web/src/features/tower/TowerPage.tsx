@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { LegalLine } from '../../components/Legal';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { NavBar } from '../../components/NavBar';
 import { useProject } from '../../data/useProject';
@@ -90,23 +91,16 @@ export function TowerPage() {
           className="absolute top-1/2 right-3 z-20 -translate-y-1/2 md:right-16 lg:right-20"
         />
 
-        <footer className="absolute bottom-2.5 left-6 z-10 hidden text-[9px] tracking-[0.22em] text-white/55 uppercase md:block lg:left-8">
-          RERA {project.reraNo} ·{' '}
-          {tower.elevation.credit ? (
-            <>
+        <footer className="absolute bottom-2 left-6 z-10 hidden md:block lg:left-8">
+          {tower.elevation.credit && (
+            <p className="text-[9.5px] text-white/50">
               Photo{' '}
-              <a
-                className="pointer-events-auto underline-offset-2 hover:text-white hover:underline"
-                href={tower.elevation.credit.url}
-                target="_blank"
-                rel="noreferrer"
-              >
+              <a className="pointer-events-auto underline-offset-2 hover:text-white hover:underline" href={tower.elevation.credit.url} target="_blank" rel="noreferrer">
                 {tower.elevation.credit.author} / {tower.elevation.credit.source}
               </a>
-            </>
-          ) : (
-            "Artist's impression"
+            </p>
           )}
+          <LegalLine />
         </footer>
       </div>
     </div>

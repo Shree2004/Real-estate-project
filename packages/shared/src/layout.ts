@@ -42,7 +42,106 @@ export interface UnitLayout {
   openings: Opening[];
   /** Wall thickness (outer, inner) and ceiling height, in feet. */
   walls: { outer: number; inner: number; height: number };
+  /** Thick structural walls and columns (the solid grey blocks of the plan), full height. */
+  solids?: Box[];
+  /** Open service ducts (the crossed boxes of the plan). */
+  shafts?: Box[];
+  /** Furniture and fittings where the plan draws them; without it each room is furnished on its own. */
+  furniture?: Item[];
 }
+
+export type ItemKind =
+  | 'bed'
+  | 'nightstand'
+  | 'wardrobe'
+  | 'loungeChair'
+  | 'sideTable'
+  | 'plant'
+  | 'rug'
+  | 'tv'
+  | 'sofa'
+  | 'armchair'
+  | 'coffeeTable'
+  | 'diningTable'
+  | 'chair'
+  | 'console'
+  | 'counter'
+  | 'hob'
+  | 'sink'
+  | 'fridge'
+  | 'washer'
+  | 'wc'
+  | 'basin'
+  | 'shower'
+  | 'planter'
+  | 'roundTable'
+  // Fittings and finishes from the sample-flat brief: on the walls, from the ceiling, or built in.
+  | 'ac'
+  | 'art'
+  | 'mirror'
+  | 'mirrorTall'
+  | 'mirrorArch'
+  | 'mirrorOval'
+  | 'shelf'
+  | 'photos'
+  | 'crockery'
+  | 'shoeCabinet'
+  | 'panel'
+  | 'pendant'
+  | 'dresser'
+  | 'sconce'
+  | 'stool'
+  | 'bench'
+  | 'desk'
+  | 'windowSeat'
+  | 'plantTall'
+  | 'tallCabinet'
+  | 'appliance'
+  | 'uppers'
+  | 'purifier'
+  | 'rack'
+  | 'garden'
+  | 'lantern';
+
+/** A piece of furniture: its footprint on the plan (feet) and the side its back is against. */
+export interface Item {
+  kind: ItemKind;
+  x: number;
+  y: number;
+  /** Size along the plan's x and y, as drawn. */
+  w: number;
+  d: number;
+  back: Side;
+  /** Height of its bottom above the floor, and its own height (feet), when not the usual for its kind. */
+  z?: number;
+  h?: number;
+}
+
+/** Where things that hang or are wall-mounted usually sit: bottom above the floor, and height (feet). */
+export const ITEM_LIFT: Partial<Record<ItemKind, [z: number, h: number]>> = {
+  ac: [7.6, 1],
+  art: [4.6, 2.6],
+  mirror: [4, 2.2],
+  mirrorTall: [3.3, 3.8],
+  mirrorArch: [3.4, 3.4],
+  mirrorOval: [0.2, 5.2],
+  shelf: [4.6, 0.9],
+  photos: [5.2, 1.6],
+  pendant: [5.8, 1],
+  dresser: [2.2, 0.9],
+  sconce: [5, 0.8],
+  uppers: [4.8, 2.6],
+  purifier: [3.4, 1.3],
+  rack: [8.2, 0.4],
+  lantern: [7.1, 1.3],
+  garden: [1.7, 5.4],
+};
+
+/** An item's bottom and height above the floor. */
+export const liftOf = (it: Item): [number, number] => {
+  const d = ITEM_LIFT[it.kind];
+  return [it.z ?? d?.[0] ?? 0, it.h ?? d?.[1] ?? 0];
+};
 
 export interface Box {
   x: number;
@@ -254,11 +353,19 @@ export function mirrorLayout(l: UnitLayout, mx: boolean, my: boolean): UnitLayou
   const [W, H] = l.size;
   const p = ([x, y]: Pt): Pt => [mx ? W - x : x, my ? H - y : y];
   const room = (r: LayoutRoom): LayoutRoom => ({ ...r, outline: r.outline.map(p) });
+  const box = (b: Box): Box => ({ ...b, x: mx ? W - b.x - b.w : b.x, y: my ? H - b.y - b.h : b.y });
+  const flip: Record<Side, Side> = { top: my ? 'bottom' : 'top', bottom: my ? 'top' : 'bottom', left: mx ? 'right' : 'left', right: mx ? 'left' : 'right' };
   return {
     ...l,
     rooms: l.rooms.map(room),
     outdoor: l.outdoor.map(room),
     openings: l.openings.map((o) => ({ ...o, a: p(o.a), b: p(o.b) })),
+    solids: l.solids?.map(box),
+    shafts: l.shafts?.map(box),
+    furniture: l.furniture?.map((f) => {
+      const b = box({ x: f.x, y: f.y, w: f.w, h: f.d });
+      return { ...f, x: b.x, y: b.y, back: flip[f.back] };
+    }),
   };
 }
 

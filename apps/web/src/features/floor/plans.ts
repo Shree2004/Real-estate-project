@@ -124,7 +124,11 @@ function build(project: Project, plateId: string): FloorDrawing {
 
   const [PW, PH] = pl.size;
   const core = pl.core.map((c) => ({ kind: c.kind, label: c.label, rect: box(c.box) }));
-  const corePts = pl.core.flatMap((c) => [[c.box.x, c.box.y], [c.box.x + c.box.w, c.box.y + c.box.h]] as Pt[]);
+  // The core block: stairs, lifts and shafts, and any lobby inside their width (not the lobby running out to the doors).
+  const solid = pl.core.filter((c) => c.kind !== 'lobby');
+  const sb = bounds(solid.flatMap((c) => [[c.box.x, c.box.y], [c.box.x + c.box.w, c.box.y + c.box.h]] as Pt[]));
+  const inside = pl.core.filter((c) => c.kind === 'lobby' && c.box.x >= sb.x - 0.01 && c.box.x + c.box.w <= sb.x + sb.w + 0.01);
+  const corePts = [...solid, ...inside].flatMap((c) => [[c.box.x, c.box.y], [c.box.x + c.box.w, c.box.y + c.box.h]] as Pt[]);
   return {
     width: PW * SCALE + MARGIN[0] * 2,
     height: PH * SCALE + MARGIN[1] * 2,

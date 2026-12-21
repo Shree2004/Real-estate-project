@@ -2,11 +2,12 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { AnimatePresence, motion } from 'motion/react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { nearestOpenFloor, roomSize } from '@re/shared';
+import { useVisit } from '../../store/visit';
 import { useHome, useMedia } from './hooks';
 import { Person } from './icons';
 import { Pegman } from './Pegman';
-import { roomSlugs } from './walk';
-import { Brand, HomeHeader, HomeTabs, MiniPlan, type HomeInfo } from './UnitPanel';
+import { roomSlugs, sidesOf } from './walk';
+import { HomeHeader, HomeSections, HomeTabs, MiniPlan, type HomeInfo } from './UnitPanel';
 import type { ViewCommand, ViewMove } from './Dollhouse';
 
 // three.js only loads once someone opens a home.
@@ -64,12 +65,18 @@ export function UnitPage() {
   const pickRef = useRef<((x: number, y: number) => number | null) | null>(null);
   const n = useRef(0);
   const send = (c: ViewMove) => setCommand({ ...c, n: ++n.current });
+  const walkTimer = useRef(0);
 
-  // A new home starts fresh.
+  // A new home starts fresh, and a walk-in started on the old one is called off.
   useEffect(() => {
     setHovered(null);
     setSelected(null);
+    setCommand(null);
     setMode('angle');
+    return () => {
+      clearTimeout(walkTimer.current);
+      walkTimer.current = 0;
+    };
   }, [id]);
 
   if (!unit || !tower || !type || !layout) return <Navigate to="/" replace />;
@@ -89,16 +96,30 @@ export function UnitPage() {
     if (there) navigate(`/unit/${there.id}?${query}`, { replace: true });
   };
   const pick = (i: number | null) => {
+    // A click on empty space with nothing picked leaves the view as it is.
+    if (i === null && selected === null) return;
     setSelected(i);
-    send({ type: 'room', index: i });
+    // Letting go of a room in the top view stays in the top view.
+    send(i === null && mode === 'top' ? { type: 'top' } : { type: 'room', index: i });
     if (i !== null) setMode('angle');
   };
   // Glide into the room, then step inside it.
   const walk = (i: number) => {
+    // Balconies are seen from the room behind their glass doors: step into that room instead.
+    if (i >= layout.rooms.length) {
+      const slider = layout.openings.find((o) => o.kind === 'slider' && sidesOf(layout, o).includes(i));
+      const into = slider ? sidesOf(layout, slider).find((r) => r >= 0 && r < layout.rooms.length) : undefined;
+      if (into === undefined) return;
+      i = into;
+    }
     const go = () => navigate(`/unit/${unit.id}/walk/${roomSlugs(layout)[i]}?${query}`);
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return go();
+    if (walkTimer.current) return;
     pick(i);
-    setTimeout(go, 750);
+    walkTimer.current = window.setTimeout(() => {
+      walkTimer.current = 0;
+      go();
+    }, 750);
   };
   const share = async () => {
     try {
@@ -155,13 +176,16 @@ export function UnitPage() {
       <Tool label="Top view" on={mode === 'top'} onClick={() => (setMode('top'), setSelected(null), send({ type: 'top' }))}>
         Top
       </Tool>
-      <span className="mx-0.5 h-5 w-px bg-white/10" />
-      <Tool label="Turn left" onClick={() => send({ type: 'turn', by: Math.PI / 4 })}>
-        <Turn />
-      </Tool>
-      <Tool label="Turn right" onClick={() => send({ type: 'turn', by: -Math.PI / 4 })}>
-        <Turn flip />
-      </Tool>
+      {/* On tablets the toolbar is narrow: turn by dragging there. */}
+      <span className="contents md:max-lg:hidden">
+        <span className="mx-0.5 h-5 w-px bg-white/10" />
+        <Tool label="Turn left" onClick={() => send({ type: 'turn', by: Math.PI / 4 })}>
+          <Turn />
+        </Tool>
+        <Tool label="Turn right" onClick={() => send({ type: 'turn', by: -Math.PI / 4 })}>
+          <Turn flip />
+        </Tool>
+      </span>
     </div>
   );
 
@@ -197,7 +221,7 @@ export function UnitPage() {
               onClick={() => walk(selected)}
               className="flex h-9 items-center gap-2 rounded-lg bg-brass-400 px-3 text-[12px] font-bold text-ink-950 transition-colors hover:bg-brass-300"
             >
-              <Person size={13} /> Walk in 360°
+              <Person size={13} /> Walk through
             </button>
           ) : (
             <span className="rounded-lg border border-white/10 px-3 py-2 text-[11px] text-white/55">Open to the sky</span>
@@ -275,54 +299,57 @@ export function UnitPage() {
         transition={{ duration: 0.5 }}
       >
         <motion.aside
-          className="flex w-[320px] shrink-0 flex-col border-r border-white/[0.07] p-5"
+          className="flex w-[320px] shrink-0 flex-col border-r border-white/[0.07] p-4"
           initial={{ opacity: 0, x: -16 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.6, delay: 0.2, ease: EASE }}
         >
-          <Brand project={project} />
           <button
             onClick={back}
-            className="group mt-6 flex items-center gap-2 self-start text-[10.5px] font-semibold tracking-[0.2em] text-white/65 uppercase transition-colors hover:text-brass-300"
+            className="group mt-1 mb-4 flex items-center gap-2 self-start px-1 text-[10.5px] font-semibold tracking-[0.2em] text-white/70 uppercase transition-colors hover:text-brass-300"
           >
             <span className="transition-transform duration-300 group-hover:-translate-x-0.5">←</span> Back to floor {unit.floorNumber}
           </button>
-          <div className="mt-5">
-            <HomeHeader info={info} />
-          </div>
-          <div className="mt-5 flex min-h-0 flex-1 flex-col">
-            <HomeTabs info={info} rooms={rooms} active={active} onHover={setHovered} onPick={(i) => pick(i === selected ? null : i)} onFreeFloor={goFree} />
-          </div>
+          <HomeSections info={info} rooms={rooms} active={active} onHover={setHovered} onPick={(i) => pick(i === selected ? null : i)} onFreeFloor={goFree} />
         </motion.aside>
 
         <div className="relative flex min-w-0 flex-1 flex-col">
-          <div className="flex h-[72px] shrink-0 items-center gap-4 px-6">
-            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+          <div className="flex h-[72px] shrink-0 items-center gap-2 px-4 lg:gap-4 lg:px-6">
+            <div className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
               <button aria-label="Previous home on this floor" onClick={() => goHome(-1)} className="grid size-8 place-items-center rounded-lg text-white/70 hover:bg-white/[0.08] hover:text-white">
                 ‹
               </button>
-              <span className="px-2 text-[12.5px] text-white/60">
-                Home <span className="font-display text-[17px] text-white">{unit.slotCode}</span>
-                <span className="text-white/40"> of {neighbours.length} on floor {unit.floorNumber}</span>
+              <span className="px-1 text-[12.5px] whitespace-nowrap text-white/60 lg:px-2">
+                <span className="hidden lg:inline">Home </span>
+                <span className="font-display text-[17px] text-white">{unit.id}</span>
+                <span className="hidden text-white/40 xl:inline">
+                  {' '}
+                  · {at + 1} of {neighbours.length} on floor {unit.floorNumber}
+                </span>
               </span>
               <button aria-label="Next home on this floor" onClick={() => goHome(1)} className="grid size-8 place-items-center rounded-lg text-white/70 hover:bg-white/[0.08] hover:text-white">
                 ›
               </button>
             </div>
             {viewTools}
-            <div className="ml-auto flex items-center gap-3">
+            <div className="ml-auto flex shrink-0 items-center gap-2 lg:gap-3">
               <button
                 onClick={share}
-                className="flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 text-[12.5px] font-medium text-white/85 transition-colors hover:border-white/20"
+                aria-label={copied ? 'Link copied' : 'Share this home'}
+                className="flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-[12.5px] font-medium text-white/85 transition-colors hover:border-white/20 lg:px-3.5"
               >
                 <svg width="14" height="14" viewBox="0 0 14 14" className="text-white/60">
                   <path d="M7 1.5v7M4.2 4.2 7 1.5l2.8 2.7M2.5 7.5v4h9v-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                {copied ? 'Link copied' : 'Share'}
+                <span className="hidden lg:inline">{copied ? 'Link copied' : 'Share'}</span>
               </button>
-              <a href="#" className="flex h-10 items-center rounded-xl bg-brass-400 px-4 text-[12px] font-bold tracking-[0.06em] text-ink-950 transition-colors hover:bg-brass-300">
+              <button
+                type="button"
+                onClick={() => useVisit.getState().show(unit.id)}
+                className="flex h-10 items-center rounded-xl bg-brass-400 px-4 text-[12px] font-bold tracking-[0.06em] whitespace-nowrap text-ink-950 transition-colors hover:bg-brass-300"
+              >
                 Book a visit
-              </a>
+              </button>
             </div>
           </div>
           <div
@@ -330,7 +357,7 @@ export function UnitPage() {
             style={{ background: 'radial-gradient(85% 80% at 50% 40%, #223050, #0d1423 78%)' }}
           >
             {stage}
-            <p className="pointer-events-none absolute top-4 left-5 text-[11px] text-white/40">Drag to turn · scroll to zoom · tap a floor circle or drag the figure in to step inside</p>
+            <p className="pointer-events-none absolute top-4 right-16 left-5 text-[11px] text-white/40">Drag to turn · scroll to zoom · tap a floor circle or drag the figure in to step inside</p>
             <div className="absolute top-4 right-4">{compass}</div>
             <MiniPlan className="absolute bottom-4 left-4 w-[190px]" layout={layout} active={active} onHover={setHovered} onPick={(i) => pick(i === selected ? null : i)} />
             <div className="absolute inset-x-0 bottom-5 flex justify-center">{roomChip}</div>

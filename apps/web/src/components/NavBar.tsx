@@ -1,9 +1,11 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatArea, formatINR, type Project, type UnitType } from '@re/shared';
+import { useVisit } from '../store/visit';
+import { Body, Head, Note } from './panel';
 
-type Panel = 'residences' | 'location' | 'amenities' | 'visit' | 'menu';
+type Panel = 'residences' | 'location' | 'amenities' | 'menu';
 const LINKS: { label: string; panel: Panel | null }[] = [
   { label: 'The Tower', panel: null },
   { label: 'Residences', panel: 'residences' },
@@ -14,13 +16,18 @@ const LINKS: { label: string; panel: Panel | null }[] = [
 /** Header floating over the photo: wordmark, glass link pill, and the main call to action. Each link opens a panel over the tower. */
 export function NavBar({ project }: { project: Project }) {
   const [open, setOpen] = useState<Panel | null>(null);
+  const showVisit = useVisit((s) => s.show);
+  const visit = () => {
+    setOpen(null);
+    showVisit();
+  };
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
-  const active = open === 'menu' || open === 'visit' ? null : open;
+  const active = open === 'menu' ? null : open;
 
   return (
     <>
@@ -58,7 +65,7 @@ export function NavBar({ project }: { project: Project }) {
         <div className="pointer-events-auto flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setOpen(open === 'visit' ? null : 'visit')}
+            onClick={visit}
             className="hidden h-11 items-center rounded-full bg-brass-400 px-6 text-[11px] font-bold tracking-[0.18em] whitespace-nowrap text-ink-950 uppercase shadow-[0_10px_30px_-12px_rgba(0,0,0,.5)] transition-colors hover:bg-brass-300 sm:flex"
           >
             Book a visit
@@ -96,18 +103,17 @@ export function NavBar({ project }: { project: Project }) {
             <motion.aside
               key={open}
               role="dialog"
-              aria-label={open === 'menu' ? 'Menu' : open === 'visit' ? 'Book a visit' : LINKS.find((l) => l.panel === open)?.label}
+              aria-label={open === 'menu' ? 'Menu' : LINKS.find((l) => l.panel === open)?.label}
               className="glass-strong pointer-events-auto absolute inset-x-3 top-[76px] z-50 flex max-h-[calc(100%-92px)] flex-col overflow-hidden rounded-3xl text-white sm:inset-x-auto sm:right-6 sm:w-[400px] md:top-[92px] lg:right-8"
               initial={{ opacity: 0, y: -10, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.98 }}
               transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
             >
-              {open === 'menu' && <MenuPanel onPick={setOpen} />}
-              {open === 'residences' && <ResidencesPanel project={project} onClose={() => setOpen(null)} onVisit={() => setOpen('visit')} />}
+              {open === 'menu' && <MenuPanel onPick={setOpen} onVisit={visit} />}
+              {open === 'residences' && <ResidencesPanel project={project} onClose={() => setOpen(null)} onVisit={visit} />}
               {open === 'location' && <LocationPanel project={project} onClose={() => setOpen(null)} />}
               {open === 'amenities' && <AmenitiesPanel project={project} onClose={() => setOpen(null)} />}
-              {open === 'visit' && <VisitPanel project={project} onClose={() => setOpen(null)} />}
             </motion.aside>
           </>
         )}
@@ -116,31 +122,7 @@ export function NavBar({ project }: { project: Project }) {
   );
 }
 
-function Head({ kicker, title, onClose }: { kicker: string; title: string; onClose: () => void }) {
-  return (
-    <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-4">
-      <div>
-        <div className="text-[10px] font-semibold tracking-[0.28em] text-brass-300 uppercase">{kicker}</div>
-        <h2 className="mt-2 font-display text-[24px] leading-tight">{title}</h2>
-      </div>
-      <button
-        type="button"
-        aria-label="Close"
-        onClick={onClose}
-        className="grid size-9 shrink-0 place-items-center rounded-full bg-white/8 text-white/80 transition-colors hover:bg-white/14 hover:text-white"
-      >
-        <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round">
-          <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
-        </svg>
-      </button>
-    </div>
-  );
-}
-
-const Body = ({ children }: { children: ReactNode }) => <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">{children}</div>;
-const Note = ({ children }: { children: ReactNode }) => <p className="mt-5 text-[10.5px] leading-relaxed text-white/40">{children}</p>;
-
-function MenuPanel({ onPick }: { onPick: (p: Panel | null) => void }) {
+function MenuPanel({ onPick, onVisit }: { onPick: (p: Panel | null) => void; onVisit: () => void }) {
   return (
     <div className="p-3">
       {LINKS.map((l) => (
@@ -156,7 +138,7 @@ function MenuPanel({ onPick }: { onPick: (p: Panel | null) => void }) {
       ))}
       <button
         type="button"
-        onClick={() => onPick('visit')}
+        onClick={onVisit}
         className="mt-2 flex h-12 w-full items-center justify-center rounded-2xl bg-brass-400 text-[11px] font-bold tracking-[0.18em] text-ink-950 uppercase transition-colors hover:bg-brass-300"
       >
         Book a visit
@@ -247,7 +229,7 @@ function ResidencesPanel({ project, onClose, onVisit }: { project: Project; onCl
         >
           Book a visit
         </button>
-        <Note>Prices and availability are sample data. Hover a floor on the tower to see its homes.</Note>
+        <Note>Prices and availability are sample data. Point to or tap a floor on the tower to see its homes.</Note>
       </Body>
     </>
   );
@@ -313,76 +295,6 @@ function AmenitiesPanel({ project, onClose }: { project: Project; onClose: () =>
           ))}
         </div>
         <Note>Sample amenities, for the demo.</Note>
-      </Body>
-    </>
-  );
-}
-
-const field =
-  'mt-1.5 h-11 w-full rounded-xl border border-white/10 bg-ink-950/40 px-3.5 text-[13px] text-white placeholder:text-white/30 outline-none transition-colors focus:border-brass-300/60';
-
-function VisitPanel({ project, onClose }: { project: Project; onClose: () => void }) {
-  const [sent, setSent] = useState<{ name: string; phone: string } | null>(null);
-  const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    // Leads are saved once the backend exists; the demo only confirms.
-    setSent({ name: String(f.get('name')).trim(), phone: String(f.get('phone')).trim() });
-  };
-  const wa = project.contact.whatsapp.replace(/\D/g, '');
-  return (
-    <>
-      <Head kicker="Book a visit" title={sent ? 'Thank you' : 'See the sample flat'} onClose={onClose} />
-      <Body>
-        {sent ? (
-          <p className="text-[13.5px] leading-relaxed text-white/75">
-            Thanks, {sent.name.split(' ')[0]}. Our team will call you on {sent.phone} to fix a time for your visit to {project.name}.
-          </p>
-        ) : (
-          <form onSubmit={submit} className="space-y-3.5">
-            <label className="block text-[11px] tracking-[0.14em] text-white/55 uppercase">
-              Name
-              <input name="name" required autoComplete="name" placeholder="Your name" className={field} />
-            </label>
-            <label className="block text-[11px] tracking-[0.14em] text-white/55 uppercase">
-              Phone
-              <input name="phone" required type="tel" inputMode="tel" autoComplete="tel" pattern="[0-9+ ]{10,15}" placeholder="+91 98xxx xxxxx" className={field} />
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-[11px] tracking-[0.14em] text-white/55 uppercase">
-                Home
-                <select name="home" className={field} defaultValue="any">
-                  <option value="any">Any</option>
-                  {project.unitTypes.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-[11px] tracking-[0.14em] text-white/55 uppercase">
-                Day
-                <input name="day" type="date" min={tomorrow} defaultValue={tomorrow} className={`${field} [color-scheme:dark]`} />
-              </label>
-            </div>
-            <button
-              type="submit"
-              className="mt-1 flex h-12 w-full items-center justify-center rounded-xl bg-brass-400 text-[11px] font-bold tracking-[0.18em] text-ink-950 uppercase transition-colors hover:bg-brass-300"
-            >
-              Request a call back
-            </button>
-          </form>
-        )}
-        <div className="mt-4 grid grid-cols-2 gap-3">
-          <a href={`tel:${project.contact.phone.replace(/\s/g, '')}`} className="flex h-11 items-center justify-center rounded-xl bg-white/10 text-[11px] font-semibold tracking-[0.16em] uppercase transition-colors hover:bg-white/16">
-            Call
-          </a>
-          <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer" className="flex h-11 items-center justify-center rounded-xl bg-white/10 text-[11px] font-semibold tracking-[0.16em] uppercase transition-colors hover:bg-white/16">
-            WhatsApp
-          </a>
-        </div>
-        <Note>Demo: requests are not saved yet; that comes with the backend.</Note>
       </Body>
     </>
   );

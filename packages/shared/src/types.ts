@@ -127,6 +127,11 @@ export interface Project {
   tagline: string;
   city: string;
   reraNo: string;
+  /** The real-estate regulator the project is registered with, and its website (RERA Act 2016, s. 11(2)). */
+  reraAuthority?: string;
+  reraUrl?: string;
+  /** Sample data for a demo: the site says so, and nothing on it is an offer. */
+  demo?: boolean;
   contact: { phone: string; whatsapp: string };
   /** Where the project is and what is close by. */
   location?: { address: string; nearby: { name: string; kind: string; minutes: number }[] };

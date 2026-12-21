@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { innerPoint, type UnitStatus } from '@re/shared';
-import { pathOf, type FloorDrawing, type PlanOpening, type PlanUnit, type Rect, type Side } from './plans';
+import { pathOf, SCALE, type FloorDrawing, type PlanOpening, type PlanUnit, type Rect, type Side } from './plans';
 
 /**
  * The floor as an architect's skeleton: each home a block of colour by its
@@ -17,6 +17,7 @@ const LOBBY = '#142e5c';
 const BALCONY = '#1a4580';
 const RAIL = '#6b95cc';
 const INK = 'rgba(223,231,242,.62)';
+const ENTRY = '#e3b873';
 
 /** Each home's colour by status: teal is free, amber held, deep navy sold. */
 export const FILL: Record<UnitStatus, string> = { available: '#227a73', hold: '#7a5f31', sold: '#183a70' };
@@ -52,18 +53,26 @@ function Openings({ u, fill }: { u: PlanUnit; fill: string }) {
           // Leaf hinged on the first jamb, opening into the home.
           const [lx, ly] = vertical ? [x0 + inward * w, y0] : [x0, y0 + inward * w];
           const [ex, ey] = o.b;
+          // The front door is drawn in brass, with a tag outside it, so you can see where you come in.
+          const [tx, ty] = vertical ? [cx - inward * 15, cy] : [cx, cy - inward * 13];
           return (
             <g key={i}>
               <R box={span(o, T_UNIT + 1.6)} fill={fill} />
-              <line x1={x0} y1={y0} x2={lx} y2={ly} stroke={WALL} strokeWidth={1.2} strokeOpacity={0.8} />
+              <path d={`M ${x0} ${y0} L ${lx} ${ly} A ${w} ${w} 0 0 ${(vertical ? inward > 0 : inward < 0) ? 1 : 0} ${ex} ${ey} Z`} fill={ENTRY} fillOpacity={0.22} />
+              <line x1={x0} y1={y0} x2={lx} y2={ly} stroke={ENTRY} strokeWidth={2} />
               <path
                 d={`M ${lx} ${ly} A ${w} ${w} 0 0 ${(vertical ? inward > 0 : inward < 0) ? 1 : 0} ${ex} ${ey}`}
                 fill="none"
-                stroke={WALL}
-                strokeOpacity={0.35}
-                strokeWidth={0.8}
-                strokeDasharray="2.5 2.5"
+                stroke={ENTRY}
+                strokeWidth={1.2}
               />
+              <R box={span(o, T_UNIT + 1.2)} fill={ENTRY} />
+              <g transform={`translate(${tx} ${ty})`}>
+                <rect x={-16} y={-6} width={32} height={12} rx={6} fill={ENTRY} />
+                <text y={2.6} textAnchor="middle" fontSize={6.4} letterSpacing={1} fontWeight={700} fill="#0b1630">
+                  ENTRY
+                </text>
+              </g>
             </g>
           );
         }
@@ -237,6 +246,22 @@ export const PlanArt = memo(function PlanArt({
           ))}
         <path d={slab} strokeWidth={T_OUTER} />
       </g>
+      {/* The plan's thick walls, and its ducts crossed through. */}
+      {units.flatMap((u) => {
+        const at = (b: { x: number; y: number; w: number; h: number }): Rect => ({ x: u.rect.x + b.x * SCALE, y: u.rect.y + b.y * SCALE, w: b.w * SCALE, h: b.h * SCALE });
+        return [
+          ...(u.layout.shafts ?? []).map((b, i) => {
+            const r = at(b);
+            return (
+              <g key={`${u.code}s${i}`}>
+                <R box={r} fill={SLAB} stroke={WALL} strokeWidth={T_ROOM} />
+                <path d={`M ${r.x} ${r.y} L ${r.x + r.w} ${r.y + r.h} M ${r.x + r.w} ${r.y} L ${r.x} ${r.y + r.h}`} stroke={WALL} strokeOpacity={0.35} strokeWidth={0.8} />
+              </g>
+            );
+          }),
+          ...(u.layout.solids ?? []).map((b, i) => <R key={`${u.code}w${i}`} box={at(b)} fill={WALL} fillOpacity={0.9} />),
+        ];
+      })}
       {units.map((u) => (
         <Openings key={u.code} u={u} fill={fillOf(u)} />
       ))}

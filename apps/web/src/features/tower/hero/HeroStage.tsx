@@ -169,7 +169,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   ref,
 ) {
   const el = tower.elevation;
-  const { manifest } = useHeroAssets(el.assets);
+  const { manifest, error } = useHeroAssets(el.assets);
   /** Floor faces of every tower; each tower is drawn centred on the same spot of the frame. */
   const facesOf = useMemo(
     () => Object.fromEntries(project.towers.map((t) => [t.id, prepareFaces(t.elevation)])) as Record<string, PreparedFace[]>,
@@ -304,7 +304,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
 
   const zoomTo = useCallback(
     (floor: number) => {
-      if (anim.current.zoom || !manifest) return;
+      if (anim.current.zoom || anim.current.turn || anim.current.intro.active || !manifest) return;
       onHover(floor);
       setZooming(true);
       onZoomStart?.();
@@ -523,8 +523,10 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   };
   const onClick = (e: RMouseEvent) => {
     if (busy()) return;
-    const f = pickFloor(e.clientX, e.clientY);
     const touch = (e.nativeEvent as PointerEvent).pointerType === 'touch' || L.mobile;
+    // With a mouse, open the floor that is lit and named on screen: picking afresh from the
+    // click point, under the lean-in and parallax, can land on the floor next to it.
+    const f = !touch && hovered !== null ? hovered : pickFloor(e.clientX, e.clientY);
     if (f === null) {
       onHover(null);
       lastTap.current = null;
@@ -544,6 +546,18 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   };
 
   // ---------- render ----------
+  if (!manifest && error) {
+    return (
+      <div ref={rootRef} className="absolute inset-0 grid place-items-center bg-ink-900">
+        <div className="text-center">
+          <p className="text-[14px] text-white/80">The tower view didn&rsquo;t load.</p>
+          <button onClick={() => window.location.reload()} className="mt-4 h-10 rounded-full border border-white/15 px-5 text-[12.5px] text-white hover:border-brass-300 hover:text-brass-300">
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (!manifest) {
     return (
       <div ref={rootRef} className="absolute inset-0 grid place-items-center bg-ink-900">

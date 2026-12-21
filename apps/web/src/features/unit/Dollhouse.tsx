@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { bounds, contains, innerPoint, isRect, roomSize, windowSides, type LayoutRoom, type Pt, type Side, type UnitLayout } from '@re/shared';
 import { Projector, type Anchor } from './Projector';
 import { Person } from './icons';
-import { buildRailings, buildWalls, furnish, toPlan, WALL_H, type Piece, type WallPiece } from './model';
+import { buildRailings, buildShafts, buildShaftWalls, buildSolids, buildWalls, DOOR_HEIGHT, entryOf, furnish, furnishItems, toPlan, WALL_H, type Piece, type WallPiece } from './model';
 
 /**
  * S3 — the home as a roofless 3D model you can turn, built from its traced
@@ -28,7 +28,7 @@ export interface DollhouseProps {
   /** Camera heading, radians (for the compass). */
   onHeading?: (rad: number) => void;
   compact?: boolean;
-  /** Step inside a room (index into rooms) for the 360° walk-through. */
+  /** Step inside a room (index into rooms) for the walk-through. */
   onWalk?: (i: number) => void;
   /** The figure is being dragged over the home: the floor spots call out. */
   seeking?: boolean;
@@ -73,6 +73,49 @@ function Spot({ at, on, seeking }: { at: THREE.Vector3; on: boolean; seeking: bo
     <group ref={g} position={at} rotation-x={-Math.PI / 2}>
       <mesh geometry={DISC} material={disc} renderOrder={10} raycast={() => null} />
       <mesh geometry={RING} material={ring} renderOrder={11} raycast={() => null} />
+    </group>
+  );
+}
+
+/**
+ * The front door: a brass leaf that swings smoothly open into the home once the walls are up,
+ * with a soft pulse on the floor inside it, so the way in reads at a glance.
+ */
+function EntryDoor({ a, b, inward, W, H, delay = 1.7 }: { a: Pt; b: Pt; inward: Pt; W: number; H: number; delay?: number }) {
+  const hinge = useRef<THREE.Group>(null);
+  const ring = useRef<THREE.Mesh>(null);
+  const t = useRef(0);
+  const ringMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#f0cf96', transparent: true, depthWrite: false, opacity: 0 }), []);
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const d: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+  const OPEN = (100 * Math.PI) / 180;
+  // Leaf direction for an opening angle: along the wall when shut, turned towards the inside.
+  const aim = (th: number) => {
+    const x = d[0] * Math.cos(th) + inward[0] * Math.sin(th);
+    const z = d[1] * Math.cos(th) + inward[1] * Math.sin(th);
+    return Math.atan2(-z, x);
+  };
+  useFrame((_, dt) => {
+    t.current += Math.min(dt, 1 / 30);
+    const k = still ? 1 : Math.min(1, Math.max(0, (t.current - delay) / 1.6));
+    // Ease in and out, with a touch of settle at the end.
+    const e = k < 1 ? 0.5 - 0.5 * Math.cos(Math.PI * k) : 1;
+    hinge.current?.rotation.set(0, aim(OPEN * e), 0);
+    const p = ((t.current - delay) % 2.4) / 2.4;
+    if (ring.current) ring.current.scale.setScalar(0.6 + p * 1.2);
+    ringMat.opacity = t.current > delay + 0.8 ? 0.8 * (1 - p) : 0;
+  });
+  const cx = (a[0] + b[0]) / 2 + inward[0] * 2 - W / 2;
+  const cz = (a[1] + b[1]) / 2 + inward[1] * 2 - H / 2;
+  return (
+    <group>
+      <group ref={hinge} position={[a[0] - W / 2, 0, a[1] - H / 2]} rotation={[0, aim(0), 0]}>
+        <mesh geometry={BOX} material={ENTRY_MAT} position={[len / 2, 0, 0]} scale={[len - 0.1, DOOR_HEIGHT - 0.05, 0.2]} castShadow />
+        <mesh geometry={BOX} material={mat('#5a4230')} position={[len - 0.55, 3, 0.16]} scale={[0.12, 0.12, 0.12]} />
+      </group>
+      <mesh ref={ring} position={[cx, 0.07, cz]} rotation-x={-Math.PI / 2} material={ringMat} renderOrder={9} raycast={() => null}>
+        <ringGeometry args={[1.4, 1.65, 48]} />
+      </mesh>
     </group>
   );
 }
@@ -203,6 +246,8 @@ function mat(color: string, glow = false): THREE.Material {
 const WALL_MAT = new THREE.MeshStandardMaterial({ color: '#f3eee6', roughness: 0.92 });
 const CAP_MAT = new THREE.MeshStandardMaterial({ color: '#d6cab7', roughness: 0.9 });
 const DOOR_MAT = new THREE.MeshStandardMaterial({ color: '#7a5a40', roughness: 0.6 });
+/** The front door, in brass so it reads at a glance. */
+const ENTRY_MAT = new THREE.MeshStandardMaterial({ color: '#d9a85f', roughness: 0.35, metalness: 0.55, emissive: '#b8823c', emissiveIntensity: 0.35 });
 const SLAB_MAT = new THREE.MeshStandardMaterial({ color: '#cbbfae', roughness: 0.95 });
 
 function shapeOf(pts: [number, number][], W: number, H: number) {
@@ -215,7 +260,7 @@ function Walls({ pieces }: { pieces: WallPiece[] }) {
   return (
     <group>
       {pieces.map((p, i) => {
-        const m = p.finish === 'glass' ? mat('glass') : p.finish === 'door' ? DOOR_MAT : WALL_MAT;
+        const m = p.finish === 'glass' ? mat('glass') : p.finish === 'entry' ? ENTRY_MAT : p.finish === 'door' ? DOOR_MAT : WALL_MAT;
         return (
           <group key={i} position={[p.x, p.y0, p.z]} rotation={[0, -p.rot, 0]}>
             <mesh geometry={BOX} material={m} scale={[p.len, p.y1 - p.y0, p.thick]} castShadow={p.finish !== 'glass'} receiveShadow />
@@ -243,6 +288,7 @@ function Rig({ layout, command, compact, onHeading }: { layout: UnitLayout; comm
   const dist = span * (compact ? 2.4 : 1.95);
   const roomBox = (i: number) => {
     const all = [...layout.rooms, ...layout.outdoor];
+    if (!all[i]) return null;
     const b = bounds(all[i].outline);
     return new THREE.Box3(new THREE.Vector3(b.x - W / 2, 0, b.y - H / 2), new THREE.Vector3(b.x + b.w - W / 2, WALL_H, b.y + b.h - H / 2));
   };
@@ -259,9 +305,11 @@ function Rig({ layout, command, compact, onHeading }: { layout: UnitLayout; comm
     return () => clearTimeout(t);
   }, [dist]);
 
+  // A command already there when this home mounted belongs to the home before it.
+  const stale = useRef(command?.n);
   useEffect(() => {
     const c = ref.current;
-    if (!c || !command) return;
+    if (!c || !command || command.n === stale.current) return;
     if (command.type === 'angle') {
       c.setTarget(0, 0, 0, true);
       c.rotateTo(Math.PI * 0.12, 0.82, true);
@@ -278,8 +326,10 @@ function Rig({ layout, command, compact, onHeading }: { layout: UnitLayout; comm
         c.rotatePolarTo(0.82, true);
         c.dollyTo(dist, true);
       } else {
+        const box = roomBox(command.index);
+        if (!box) return;
         c.rotatePolarTo(0.78, true);
-        c.fitToBox(roomBox(command.index), true, { paddingTop: 2, paddingBottom: 2, paddingLeft: 2, paddingRight: 2 });
+        c.fitToBox(box, true, { paddingTop: 2, paddingBottom: 2, paddingLeft: 2, paddingRight: 2 });
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -362,8 +412,14 @@ function Home({
 }: Omit<DollhouseProps, 'command' | 'onHeading' | 'edges' | 'compact' | 'pickRef'> & { spot: number | null; onSpot: (i: number | null) => void }) {
   const [W, H] = layout.size;
   const all = useMemo(() => [...layout.rooms, ...layout.outdoor], [layout]);
-  const walls = useMemo(() => [...buildWalls(layout), ...buildRailings(layout)], [layout]);
-  const furniture = useMemo(() => all.map((r) => furnish(r, layout, isRect(r.outline))), [all, layout]);
+  const walls = useMemo(() => [...buildWalls(layout), ...buildRailings(layout), ...buildSolids(layout), ...buildShaftWalls(layout)], [layout]);
+  // The plan's own furniture where it draws it; otherwise each room is furnished on its own.
+  const furniture = useMemo(
+    () => (layout.furniture ? furnishItems(layout) : all.map((r) => furnish(r, layout, isRect(r.outline)))),
+    [all, layout],
+  );
+  const shafts = useMemo(() => buildShafts(layout), [layout]);
+  const entry = useMemo(() => entryOf(layout), [layout]);
   const floors = useMemo(() => all.map((r) => new THREE.ShapeGeometry(shapeOf(r.outline, W, H))), [all, W, H]);
   const mats = floorMaterials();
   // Under each room (so the steps in the home's outline stay open) and each balcony.
@@ -414,6 +470,14 @@ function Home({
       <Rise delay={0.35}>
         <Walls pieces={walls} />
       </Rise>
+      {shafts.map((f, i) => (
+        <group key={i} position={[f.x, 0, f.z]} rotation={[0, f.rot, 0]}>
+          {f.pieces.map((p, j) => (
+            <PieceMesh key={j} p={p} />
+          ))}
+        </group>
+      ))}
+      {entry && <EntryDoor key={`${entry.a}`} a={entry.a} b={entry.b} inward={entry.inward} W={W} H={H} />}
       <Rise delay={0.85}>
         {furniture.map(
           (f, i) =>
@@ -466,6 +530,7 @@ export default function Dollhouse(props: DollhouseProps) {
         : s === 'left'
           ? new THREE.Vector3(-W / 2 - 12, 0.5, 0)
           : new THREE.Vector3(W / 2 + 12, 0.5, 0);
+  const door = useMemo(() => entryOf(layout), [layout]);
   const anchors = useRef<Anchor[]>([]);
   const NORMAL: Record<Side, THREE.Vector3> = { top: new THREE.Vector3(0, 0, -1), bottom: new THREE.Vector3(0, 0, 1), left: new THREE.Vector3(-1, 0, 0), right: new THREE.Vector3(1, 0, 0) };
   const labels: { key: string; pos: THREE.Vector3; normal?: THREE.Vector3; body: React.ReactNode }[] = [
@@ -480,6 +545,23 @@ export default function Dollhouse(props: DollhouseProps) {
         </div>
       ),
     })),
+    ...(door
+      ? [
+          {
+            key: 'entry',
+            pos: new THREE.Vector3(door.at[0] - door.inward[0] * 2.2 - W / 2, 1.2, door.at[1] - door.inward[1] * 2.2 - H / 2),
+            body: (
+              <div className="flex items-center gap-1.5 rounded-full bg-brass-300 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-ink-950 shadow-lg">
+                <svg width="11" height="12" viewBox="0 0 11 12" fill="none" aria-hidden>
+                  <rect x="1.5" y="1" width="8" height="10.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
+                  <circle cx="7" cy="6.5" r="0.9" fill="currentColor" />
+                </svg>
+                Entrance
+              </div>
+            ),
+          },
+        ]
+      : []),
     {
       key: 'room',
       pos: roomPos,

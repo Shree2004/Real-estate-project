@@ -1,0 +1,715 @@
+"""
+Builds a home in Blender from tools/render/cache/<type>.json (written by export-home.ts),
+dresses it with real materials (Poly Haven textures, fetched by fetch_assets.py), lights it
+with daylight and its own lamps, and renders each room's doorway view as a partial
+panorama: the span the walkthrough lets you turn through, centred on the way into the room.
+The view through clear glass is left transparent: the walk-through fills it by floor (sky.py).
+
+Each room also gets a small all-round render from the same spot (<slug>.all.png), which the
+walk between rooms lays over the 3D home where the main render doesn't reach.
+
+    blender -b --factory-startup --python tools/render/scene.py -- 3bhk [slug ...]
+        [--samples 64] [--ppd 12] [--keep 1] [--fill 0] [--save scene.blend]
+
+Renders go to tools/render/cache/out/<type>/<slug>.png and <slug>.all.png.
+"""
+import bpy
+import json
+import math
+import os
+import struct
+import sys
+from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import outside  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CACHE = os.path.join(HERE, "cache")
+PH = os.path.join(CACHE, "ph")
+FT = 0.3048
+EYE = 5.0 * FT
+
+# ---------------------------------------------------------------- arguments
+
+argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+# Defaults are the final quality; --lat must match RENDER_LAT in apps/web/src/features/unit/walk.ts.
+# --keep 1 skips rooms already rendered at this size (to carry on after an interruption).
+opts = {"samples": 64, "ppd": 12.0, "save": None, "lat": 48.0, "keep": "0", "fill": "1", "fillppd": 4.0, "fillsamples": 24}
+rest = []
+i = 0
+while i < len(argv):
+    a = argv[i]
+    if a.startswith("--"):
+        opts[a[2:]] = argv[i + 1]
+        i += 2
+    else:
+        rest.append(a)
+        i += 1
+TYPE = rest[0] if rest else "3bhk"
+ONLY = set(rest[1:])
+SAMPLES = int(opts["samples"])
+PPD = float(opts["ppd"])
+LAT = float(opts["lat"])
+KEEP = opts["keep"] not in ("0", "false", "no")
+FILL = opts["fill"] not in ("0", "false", "no")
+
+data = json.load(open(os.path.join(CACHE, f"{TYPE}.json")))
+
+# ---------------------------------------------------------------- scene
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.unit_settings.system = "METRIC"
+
+
+def srgb(h):
+    h = h.lstrip("#")
+    c = [int(h[k : k + 2], 16) / 255 for k in (0, 2, 4)]
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c) + (1.0,)
+
+
+# ---------------------------------------------------------------- material kit
+
+
+class M:
+    """A node-tree helper around one material."""
+
+    def __init__(self, name):
+        self.mat = bpy.data.materials.new(name)
+        self.mat.use_nodes = True
+        self.nt = self.mat.node_tree
+        self.nt.nodes.clear()
+        self.out = self.node("ShaderNodeOutputMaterial", (900, 0))
+        self.bsdf = self.node("ShaderNodeBsdfPrincipled", (500, 0))
+        self.link(self.bsdf.outputs[0], self.out.inputs["Surface"])
+        self.uv = self.node("ShaderNodeTexCoord", (-900, 0)).outputs["UV"]
+        self.normal = None
+
+    def node(self, t, loc=(0, 0)):
+        n = self.nt.nodes.new(t)
+        n.location = loc
+        return n
+
+    def link(self, a, b):
+        self.nt.links.new(a, b)
+
+    def set(self, **kw):
+        names = {
+            "color": "Base Color",
+            "rough": "Roughness",
+            "metal": "Metallic",
+            "ior": "IOR",
+            "trans": "Transmission Weight",
+            "sheen": "Sheen Weight",
+            "coat": "Coat Weight",
+            "sss": "Subsurface Weight",
+            "emit": "Emission Color",
+            "emit_k": "Emission Strength",
+            "alpha": "Alpha",
+            "spec": "Specular IOR Level",
+        }
+        for k, v in kw.items():
+            sock = self.bsdf.inputs[names[k]]
+            if hasattr(v, "is_linked") or hasattr(v, "links"):
+                self.link(v, sock)
+            else:
+                sock.default_value = v
+        return self
+
+    def scaled_uv(self, tile, rot=0.0):
+        """UV in feet scaled so one texture repeat covers `tile` feet."""
+        mp = self.node("ShaderNodeMapping", (-700, 0))
+        mp.inputs["Scale"].default_value = (1 / tile, 1 / tile, 1)
+        mp.inputs["Rotation"].default_value = (0, 0, rot)
+        self.link(self.uv, mp.inputs["Vector"])
+        return mp.outputs[0]
+
+    def image(self, path, vec, color=True, loc=(-400, 0)):
+        n = self.node("ShaderNodeTexImage", loc)
+        n.image = bpy.data.images.load(path, check_existing=True)
+        n.image.colorspace_settings.name = "sRGB" if color else "Non-Color"
+        n.interpolation = "Cubic" if color else "Linear"
+        self.link(vec, n.inputs["Vector"])
+        return n.outputs["Color"]
+
+    def math(self, op, a, b=None, loc=(0, 0)):
+        n = self.node("ShaderNodeMath", loc)
+        n.operation = op
+        for k, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[k].default_value = v
+            else:
+                self.link(v, n.inputs[k])
+        return n.outputs[0]
+
+    def mix(self, a, b, fac, blend="MIX", loc=(0, 0)):
+        n = self.node("ShaderNodeMix", loc)
+        n.data_type = "RGBA"
+        n.blend_type = blend
+        for sock, v in ((n.inputs[0], fac), (n.inputs[6], a), (n.inputs[7], b)):
+            if isinstance(v, (int, float)):
+                sock.default_value = v
+            elif isinstance(v, tuple):
+                sock.default_value = v
+            else:
+                self.link(v, sock)
+        return n.outputs[2]
+
+    def normal_map(self, path, vec, strength=1.0):
+        c = self.image(path, vec, color=False, loc=(-400, -400))
+        nm = self.node("ShaderNodeNormalMap", (100, -400))
+        nm.inputs["Strength"].default_value = strength
+        self.link(c, nm.inputs["Color"])
+        self.normal = nm.outputs["Normal"]
+        return self.normal
+
+    def bump(self, height, strength=0.3, distance=0.01):
+        b = self.node("ShaderNodeBump", (250, -300))
+        b.inputs["Strength"].default_value = strength
+        b.inputs["Distance"].default_value = distance
+        self.link(height, b.inputs["Height"])
+        if self.normal is not None:
+            self.link(self.normal, b.inputs["Normal"])
+        self.normal = b.outputs["Normal"]
+        return self.normal
+
+    def bevel(self, radius):
+        b = self.node("ShaderNodeBevel", (320, -500))
+        b.samples = 6
+        b.inputs["Radius"].default_value = radius
+        if self.normal is not None:
+            self.link(self.normal, b.inputs["Normal"])
+        self.normal = b.outputs["Normal"]
+        return self.normal
+
+    def finish(self):
+        if self.normal is not None:
+            self.link(self.normal, self.bsdf.inputs["Normal"])
+        return self.mat
+
+    def see_through_shadows(self, amount=1.0):
+        """Lets sunlight pass (glass, sheer fabric) without caustic noise."""
+        lp = self.node("ShaderNodeLightPath", (500, 400))
+        tr = self.node("ShaderNodeBsdfTransparent", (500, 250))
+        mx = self.node("ShaderNodeMixShader", (750, 150))
+        f = self.math("MULTIPLY", lp.outputs["Is Shadow Ray"], amount, loc=(650, 400))
+        self.link(f, mx.inputs[0])
+        self.link(self.bsdf.outputs[0], mx.inputs[1])
+        self.link(tr.outputs[0], mx.inputs[2])
+        self.link(mx.outputs[0], self.out.inputs["Surface"])
+
+
+def tex(name, short):
+    return os.path.join(PH, "tex", name, f"{short}.jpg")
+
+
+def textured(name, ph, tile, tint=None, rough_mul=1.0, rough_add=0.0, nstr=1.0, bevel=0.0, sheen=0.0, sat=1.0, value=1.0):
+    """A Poly Haven texture set, optionally recoloured (tint replaces its hue, keeps its grain)."""
+    m = M(name)
+    vec = m.scaled_uv(tile)
+    col = m.image(tex(ph, "diff"), vec)
+    if tint is not None:
+        hsv = m.node("ShaderNodeSeparateColor", (-150, 200))
+        hsv.mode = "HSV"
+        m.link(col, hsv.inputs[0])
+        grain = m.math("MULTIPLY", hsv.outputs[2], 1 / 0.55, loc=(0, 250))
+        col = m.mix(tint, grain, 1.0, blend="MULTIPLY", loc=(150, 200))
+    elif sat != 1.0 or value != 1.0:
+        hs = m.node("ShaderNodeHueSaturation", (-150, 200))
+        hs.inputs["Saturation"].default_value = sat
+        hs.inputs["Value"].default_value = value
+        m.link(col, hs.inputs["Color"])
+        col = hs.outputs[0]
+    m.set(color=col)
+    r = m.image(tex(ph, "rough"), vec, color=False, loc=(-400, -200))
+    r = m.math("MULTIPLY_ADD", r, rough_mul, loc=(150, -150))
+    m.nt.nodes[-1].inputs[2].default_value = rough_add
+    m.set(rough=r)
+    m.normal_map(tex(ph, "nor"), vec, nstr)
+    if bevel:
+        m.bevel(bevel)
+    if sheen:
+        m.set(sheen=sheen)
+    return m
+
+
+def painted(name, color, rough, nstr=0.08):
+    """Emulsion on plaster: a flat colour with only the faintest trowel texture."""
+    m = M(name)
+    m.set(color=srgb(color), rough=rough)
+    m.normal_map(tex("white_plaster_02", "nor"), m.scaled_uv(5.0), nstr)
+    return m
+
+
+def plain(name, color, rough=0.5, metal=0.0, bevel=0.0, **kw):
+    m = M(name)
+    m.set(color=srgb(color), rough=rough, metal=metal, **kw)
+    if bevel:
+        m.bevel(bevel)
+    return m
+
+
+def tiles(name, w, h, color, grout, rough, jitter=0.06, gap=0.01, noise=0.0, bevel_tiles=0.0, vein=0.0, offset=0.0):
+    """Tiles laid w × h feet (UV in feet) with thin grout and a little variation tile to tile."""
+    m = M(name)
+    br = m.node("ShaderNodeTexBrick", (-500, 100))
+    br.offset = offset
+    br.squash = 1.0
+    br.inputs["Scale"].default_value = 1.0
+    br.inputs["Mortar Size"].default_value = gap
+    br.inputs["Mortar Smooth"].default_value = 0.2
+    br.inputs["Brick Width"].default_value = w
+    br.inputs["Row Height"].default_value = h
+    br.inputs["Color1"].default_value = srgb(color)
+    c2 = [min(1, x * (1 - jitter)) for x in srgb(color)[:3]] + [1]
+    br.inputs["Color2"].default_value = c2
+    br.inputs["Mortar"].default_value = srgb(grout)
+    m.link(m.uv, br.inputs["Vector"])
+    col = br.outputs["Color"]
+    if vein:
+        nz = m.node("ShaderNodeTexNoise", (-500, -150))
+        nz.inputs["Scale"].default_value = 1.6
+        nz.inputs["Detail"].default_value = 12
+        nz.inputs["Distortion"].default_value = 1.5
+        m.link(m.uv, nz.inputs["Vector"])
+        ramp = m.node("ShaderNodeValToRGB", (-250, -150))
+        ramp.color_ramp.elements[0].position = 0.45
+        ramp.color_ramp.elements[0].color = (1, 1, 1, 1)
+        ramp.color_ramp.elements[1].position = 0.62
+        ramp.color_ramp.elements[1].color = (1 - vein, 1 - vein, 1 - vein, 1)
+        m.link(nz.outputs[0], ramp.inputs[0])
+        col = m.mix(col, ramp.outputs[0], 1.0, blend="MULTIPLY", loc=(0, 0))
+    m.set(color=col, rough=rough)
+    # Grout sits a touch lower and rougher.
+    m.bump(m.math("SUBTRACT", 1.0, br.outputs["Fac"], loc=(0, -300)), strength=0.25, distance=0.004)
+    if noise:
+        nz2 = m.node("ShaderNodeTexNoise", (-500, -450))
+        nz2.inputs["Scale"].default_value = 3.0
+        m.link(m.uv, nz2.inputs["Vector"])
+        m.bump(nz2.outputs[0], strength=noise, distance=0.002)
+    return m
+
+
+def fluted(name, base, pitch=0.11, depth=0.6):
+    """Walnut (or a colour) with vertical flutes `pitch` feet apart (u runs along the wall)."""
+    if base is None:
+        m = textured(name, "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.2, nstr=0.3, sat=0.78, value=0.47)
+    else:
+        m = textured(name, "walnut_veneer", 3.0, tint=base, rough_mul=0.8, nstr=0.4)
+    sep = m.node("ShaderNodeSeparateXYZ", (-700, -600))
+    m.link(m.uv, sep.inputs[0])
+    s = m.math("MULTIPLY", sep.outputs[0], 2 * math.pi / pitch, loc=(-500, -600))
+    s = m.math("SINE", s, loc=(-350, -600))
+    s = m.math("ABSOLUTE", s, loc=(-200, -600))
+    s = m.math("POWER", s, 0.5, loc=(-50, -600))
+    m.bump(s, strength=depth, distance=0.006)
+    return m
+
+
+def weave(name, color, scale=0.08, holes="#5a4228"):
+    """Cane: a woven grid of strands with small open holes."""
+    m = M(name)
+    sep = m.node("ShaderNodeSeparateXYZ", (-800, 0))
+    m.link(m.uv, sep.inputs[0])
+    k = 2 * math.pi / scale
+    su = m.math("SINE", m.math("MULTIPLY", sep.outputs[0], k, loc=(-650, 100)), loc=(-500, 100))
+    sv = m.math("SINE", m.math("MULTIPLY", sep.outputs[1], k, loc=(-650, -100)), loc=(-500, -100))
+    a = m.math("ABSOLUTE", su, loc=(-350, 100))
+    b = m.math("ABSOLUTE", sv, loc=(-350, -100))
+    strand = m.math("MAXIMUM", a, b, loc=(-200, 0))
+    hole = m.math("LESS_THAN", strand, 0.35, loc=(-50, -150))
+    col = m.mix(srgb(color), srgb(holes), hole, loc=(100, 100))
+    m.set(color=col, rough=0.6)
+    m.bump(strand, strength=0.5, distance=0.004)
+    m.bevel(0.004)
+    return m
+
+
+def fabric(name, color, ph="rough_linen", tile=1.2, nstr=0.8, bevel=0.025, sheen=0.4, rough=0.85):
+    m = M(name)
+    vec = m.scaled_uv(tile)
+    g = m.image(tex(ph, "diff"), vec)
+    hsv = m.node("ShaderNodeSeparateColor", (-150, 200))
+    hsv.mode = "HSV"
+    m.link(g, hsv.inputs[0])
+    grain = m.math("MULTIPLY_ADD", hsv.outputs[2], 0.5, loc=(0, 250))
+    m.nt.nodes[-1].inputs[2].default_value = 0.72
+    col = m.mix(srgb(color), grain, 1.0, blend="MULTIPLY", loc=(150, 200))
+    m.set(color=col, rough=rough, sheen=sheen)
+    m.normal_map(tex(ph, "nor"), vec, nstr)
+    if bevel:
+        m.bevel(bevel)
+    return m
+
+
+def glow(name, color, strength):
+    m = M(name)
+    m.nt.nodes.remove(m.bsdf)
+    em = m.node("ShaderNodeEmission", (500, 0))
+    em.inputs["Color"].default_value = srgb(color)
+    em.inputs["Strength"].default_value = strength
+    m.link(em.outputs[0], m.out.inputs["Surface"])
+    return m
+
+
+def glass(name, color="#f4f8f8", rough=0.0, tint=None, shadow=1.0):
+    m = M(name)
+    m.set(color=srgb(tint or color), rough=rough, trans=1.0, ior=1.45)
+    m.see_through_shadows(shadow)
+    return m
+
+
+def build_materials():
+    W = {}
+    W["paint"] = painted("paint", "#f2ede5", 0.86)
+    W["ceiling"] = painted("ceiling", "#f7f4ef", 0.92, nstr=0.05)
+    W["skirt"] = plain("skirt", "#c9c7c2", 0.3, bevel=0.003)
+    W["floor"] = tiles("floor", 4.0, 2.0, "#dddad5", "#c6c1b8", 0.06, jitter=0.03, gap=0.004, noise=0.02, vein=0.08)
+    W["antiSkid"] = tiles("antiSkid", 1.0, 1.0, "#c9c2b6", "#a8a196", 0.55, jitter=0.05, gap=0.012, noise=0.15)
+    W["walnut"] = textured("walnut", "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.18, nstr=0.35, bevel=0.004, sat=0.78, value=0.5)
+    W["walnutDark"] = textured("walnutDark", "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.2, nstr=0.35, bevel=0.004, sat=0.75, value=0.33)
+    W["fluted"] = fluted("fluted", None)
+    W["oak"] = textured("oak", "white_oak_veneer", 3.0, rough_mul=0.6, rough_add=0.15, nstr=0.3, bevel=0.004)
+    W["cane"] = weave("cane", "#cfae78")
+    W["linen"] = fabric("linen", "#dccdb4")
+    ls = fabric("linenShade", "#f1e6d2", bevel=0.0, sheen=0.2)
+    ls.set(emit=srgb("#ffcf8a"), emit_k=1.2, sss=0.0)
+    W["linenShade"] = ls
+    cur = fabric("curtain", "#e4d8c3", bevel=0.0, nstr=0.5)
+    cur.see_through_shadows(0.55)
+    W["curtain"] = cur
+    W["blind"] = fabric("blind", "#aaa79f", bevel=0.0)
+    W["bedding"] = fabric("bedding", "#f2eee6", ph="waffle_pique_cotton", tile=0.8, nstr=0.6, bevel=0.04)
+    W["upholstery"] = fabric("upholstery", "#d8c8ac", ph="wool_boucle", tile=0.9, bevel=0.05)
+    for k, c in (("olive", "#6c7142"), ("indigo", "#2e3c5f"), ("sage", "#98a689"), ("mustard", "#c49231"), ("rust", "#a24f2c"), ("blue", "#3c5888"), ("cushionWhite", "#f1ede5"), ("towel", "#efe9dd")):
+        W[k] = fabric(k, c, ph="waffle_pique_cotton" if k == "towel" else "rough_linen", tile=0.9, bevel=0.05)
+    # A block-printed quilt: indigo and cream patches.
+    pq = M("patchwork")
+    ch = pq.node("ShaderNodeTexChecker", (-500, 100))
+    ch.inputs["Scale"].default_value = 5.0
+    ch.inputs["Color1"].default_value = srgb("#4a5677")
+    ch.inputs["Color2"].default_value = srgb("#e6ddcb")
+    pq.link(pq.scaled_uv(1.0), ch.inputs["Vector"])
+    pq.set(color=ch.outputs["Color"], rough=0.9, sheen=0.4)
+    pq.normal_map(tex("waffle_pique_cotton", "nor"), pq.scaled_uv(0.8), 0.6)
+    pq.bevel(0.04)
+    W["patchwork"] = pq
+    W["jute"] = textured("jute", "hessian_230", 0.8, rough_mul=0.0, rough_add=1.0, nstr=1.2)
+    rv = textured("rugVintage", "hessian_230", 0.8, tint=srgb("#9a5a44"), rough_mul=0.0, rough_add=1.0, nstr=1.0)
+    W["rugVintage"] = rv
+    W["rugNavy"] = textured("rugNavy", "hessian_230", 0.8, tint=srgb("#2a3552"), rough_mul=0.0, rough_add=1.0, nstr=1.0)
+    sr = fluted("sageRib", srgb("#93a385"), pitch=0.09)
+    W["sageRib"] = sr
+    W["brass"] = plain("brass", "#c39a58", 0.28, 1.0, bevel=0.002)
+    W["blackMetal"] = plain("blackMetal", "#1d1d1d", 0.4, 0.6, bevel=0.002)
+    W["aluminium"] = plain("aluminium", "#b9bbbd", 0.3, 1.0, bevel=0.002)
+    W["steel"] = plain("steel", "#c8cbce", 0.22, 1.0, bevel=0.002)
+    W["steelDark"] = plain("steelDark", "#8c9094", 0.3, 1.0, bevel=0.002)
+    W["glass"] = glass("glass")
+    W["frosted"] = glass("frosted", rough=0.35, shadow=0.7)
+    W["smokedGlass"] = glass("smokedGlass", tint="#6b5a4a", rough=0.04, shadow=0.6)
+    W["mirror"] = plain("mirror", "#eef1f2", 0.0, 1.0)
+    W["stoneWhite"] = tiles("stoneWhite", 8.0, 8.0, "#f0ede7", "#f0ede7", 0.25, gap=0.0, vein=0.05)
+    W["quartz"] = tiles("quartz", 8.0, 8.0, "#e7ddcb", "#e7ddcb", 0.2, gap=0.0, vein=0.06, noise=0.01)
+    W["zelligeGreen"] = tiles("zelligeGreen", 0.33, 0.33, "#4f7a5b", "#d9d4c8", 0.08, jitter=0.18, gap=0.025, noise=0.35)
+    W["zelligeWhite"] = tiles("zelligeWhite", 0.33, 0.33, "#f3efe6", "#d9d4c8", 0.08, jitter=0.06, gap=0.025, noise=0.35)
+    W["stoneBeige"] = tiles("stoneBeige", 2.0, 4.0, "#dcd0bb", "#c9bda8", 0.28, jitter=0.04, gap=0.006, vein=0.08)
+    # Toilet walls: large beige tiles with a band of darker mosaic 3.5–4.5 ft up.
+    bt = tiles("bandTile", 2.0, 1.0, "#e6dfd2", "#cfc6b6", 0.25, jitter=0.03, gap=0.006)
+    W["bandTile"] = bt
+    W["screen"] = plain("screen", "#0b0c0e", 0.08, 0.3)
+    W["blackGlass"] = plain("blackGlass", "#111214", 0.08, 0.3)
+    W["whiteAppliance"] = plain("whiteAppliance", "#f2f2f0", 0.35, bevel=0.004)
+    W["ceramic"] = plain("ceramic", "#fbfbf9", 0.06, bevel=0.006)
+    W["cabinetWhite"] = plain("cabinetWhite", "#ddd3c2", 0.45, bevel=0.003)
+    for k, c in (("leaf", "#3b6631"), ("leafLight", "#5a873a")):
+        lm = plain(k, c, 0.55, sss=0.0)
+        lm.set(trans=0.0)
+        W[k] = lm
+    W["stem"] = plain("stem", "#5a6e3a", 0.8)
+    tc = M("terracotta")
+    nz = tc.node("ShaderNodeTexNoise", (-500, 0))
+    nz.inputs["Scale"].default_value = 8
+    tc.link(tc.uv, nz.inputs["Vector"])
+    tc.set(color=tc.mix(srgb("#b2633e"), srgb("#9a5233"), nz.outputs[0], loc=(0, 100)), rough=0.85)
+    tc.bump(nz.outputs[0], 0.15, 0.003)
+    W["terracotta"] = tc
+    W["potWhite"] = plain("potWhite", "#ebe6dd", 0.6)
+    W["soil"] = plain("soil", "#3a2c22", 1.0)
+    # Book spines: muted colours, a strip each.
+    bk = M("books")
+    br = bk.node("ShaderNodeTexBrick", (-500, 0))
+    br.inputs["Brick Width"].default_value = 0.12
+    br.inputs["Row Height"].default_value = 3.0
+    br.inputs["Mortar Size"].default_value = 0.004
+    br.inputs["Color1"].default_value = srgb("#8a6f55")
+    br.inputs["Color2"].default_value = srgb("#3f4f5e")
+    br.inputs["Mortar"].default_value = srgb("#e8e0d0")
+    bk.link(bk.uv, br.inputs["Vector"])
+    bk.set(color=br.outputs["Color"], rough=0.7)
+    W["books"] = bk
+    cv = textured("carved", "walnut_veneer", 2.0, tint=srgb("#7a5538"), rough_mul=0.6, rough_add=0.2, nstr=0.3)
+    vo = cv.node("ShaderNodeTexVoronoi", (-500, -700))
+    vo.feature = "DISTANCE_TO_EDGE"
+    vo.inputs["Scale"].default_value = 6.0
+    cv.link(cv.uv, vo.inputs["Vector"])
+    cv.bump(cv.math("LESS_THAN", vo.outputs[0], 0.06, loc=(-300, -700)), 0.8, 0.006)
+    W["carved"] = cv
+    W["photo"] = plain("photo", "#8f8a80", 0.35)
+    W["cork"] = textured("cork", "hessian_230", 0.5, tint=srgb("#a8845a"), rough_mul=0.0, rough_add=0.95, nstr=0.5)
+    W["paper"] = plain("paper", "#f6f3ec", 0.9)
+    W["marigold"] = plain("marigold", "#ec8a16", 0.7)
+    W["globe"] = plain("globe", "#3f6d98", 0.45)
+    W["lamp"] = glow("lamp", "#fff0d6", 18.0)
+    W["bulb"] = glow("bulb", "#ffd59a", 14.0)
+    W["flame"] = glow("flame", "#ffb347", 8.0)
+    W["led"] = glow("led", "#ffd9a6", 6.0)
+    W["display"] = glow("display", "#6fd6b0", 1.5)
+    return {k: v.finish() if isinstance(v, M) else v for k, v in W.items()}
+
+
+MATS = build_materials()
+
+# ---------------------------------------------------------------- the home
+
+col_home = bpy.data.collections.new("home")
+scene.collection.children.link(col_home)
+
+# One object per part and material, so soft things can be rounded on their own.
+by_tag = {}
+for p in data["parts"]:
+    by_tag.setdefault(f"{p['tag']}|{p['mat']}", []).append(p)
+
+# Cushions, mattresses, quilts and upholstery: real rounded edges, not just shading.
+SOFT = {"bedding", "upholstery", "patchwork", "towel", "cushionWhite", "olive", "indigo", "sage", "mustard", "rust", "blue"}
+objects = {}
+emit_points = {"lamp": [], "bulb": [], "flame": []}
+for key, parts in by_tag.items():
+    tag = key.split("|")[0]
+    verts, faces, uvs, mats, mat_index = [], [], [], [], []
+    for p in parts:
+        if p["mat"] not in MATS:
+            continue
+        if p["mat"] not in mats:
+            mats.append(p["mat"])
+        mi = mats.index(p["mat"])
+        base = len(verts)
+        v = p["v"]
+        pts = [(v[k], v[k + 1], v[k + 2]) for k in range(0, len(v), 3)]
+        verts.extend(pts)
+        f = p["f"]
+        for k in range(0, len(f), 3):
+            faces.append((base + f[k], base + f[k + 1], base + f[k + 2]))
+            mat_index.append(mi)
+            uvs.extend([(p["uv"][2 * f[k + j]], p["uv"][2 * f[k + j] + 1]) for j in range(3)])
+        if p["mat"] in emit_points:
+            emit_points[p["mat"]].append((tag, pts))
+    if not faces:
+        continue
+    me = bpy.data.meshes.new(key)
+    me.from_pydata(verts, [], faces)
+    uvl = me.uv_layers.new(name="UV")
+    uvl.data.foreach_set("uv", [c for uv in uvs for c in uv])
+    for m in mats:
+        me.materials.append(MATS[m])
+    me.polygons.foreach_set("material_index", mat_index)
+    me.polygons.foreach_set("use_smooth", [True] * len(faces))
+    me.validate()
+    ob = bpy.data.objects.new(key, me)
+    col_home.objects.link(ob)
+    objects[key] = ob
+    if mats[0] in SOFT:
+        import bmesh
+
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005)
+        bm.to_mesh(me)
+        bm.free()
+        bv = ob.modifiers.new("soft", "BEVEL")
+        bv.width = 0.035
+        bv.segments = 4
+        bv.limit_method = "ANGLE"
+        bv.use_clamp_overlap = True
+        bv.harden_normals = True
+
+
+def clusters(points, eps=0.12):
+    """Centres of the separate little pieces (light discs, bulbs) in a cloud of vertices."""
+    out = []
+    for x, y, z in points:
+        for c in out:
+            if abs(c[0] / c[3] - x) < eps and abs(c[1] / c[3] - y) < eps and abs(c[2] / c[3] - z) < eps:
+                c[0] += x
+                c[1] += y
+                c[2] += z
+                c[3] += 1
+                break
+        else:
+            out.append([x, y, z, 1])
+    return [Vector((c[0] / c[3], c[1] / c[3], c[2] / c[3])) for c in out]
+
+
+def light(kind, name, at, power, color, size=0.05, rot=None, spot=None):
+    ld = bpy.data.lights.new(name, kind)
+    ld.energy = power
+    ld.color = color[:3]
+    if kind in ("POINT", "SPOT"):
+        ld.shadow_soft_size = size
+    if kind == "AREA":
+        ld.shape = "DISK"
+        ld.size = size
+    if spot:
+        ld.spot_size = spot
+        ld.spot_blend = 0.9
+    ob = bpy.data.objects.new(name, ld)
+    ob.location = at
+    if rot:
+        ob.rotation_euler = rot
+    col_home.objects.link(ob)
+    return ob
+
+
+warm = srgb("#ffe2bd")
+# Recessed downlights: a soft spot under every light disc in the ceilings.
+for tag, pts in emit_points["lamp"]:
+    if not tag.startswith("shell:"):
+        continue
+    for k, c in enumerate(clusters(pts, 0.25)):
+        light("SPOT", f"down_{tag}_{k}", c - Vector((0, 0, 0.03)), float(opts.get("down", 30)), warm, size=0.06, spot=math.radians(120))
+# Pendants, lamps and lanterns: a small warm light in each bulb.
+for kind, power in (("bulb", 9.0), ("flame", 3.0)):
+    for tag, pts in emit_points[kind]:
+        for k, c in enumerate(clusters(pts, 0.1)):
+            light("POINT", f"{kind}_{tag}_{k}", c, power, srgb("#ffc98a"), size=0.03)
+
+# ---------------------------------------------------------------- plants from Poly Haven
+
+
+def append_model(name):
+    path = os.path.join(PH, "models", name, f"{name}.blend")
+    with bpy.data.libraries.load(path, link=False) as (src, dst):
+        dst.objects = [n for n in src.objects]
+    obs = [o for o in dst.objects if o is not None and o.type == "MESH"]
+    return obs
+
+
+def place_model(name, centre, height=None, z=0.0, turn=0.0):
+    obs = append_model(name)
+    if not obs:
+        return
+    lo = Vector((1e9, 1e9, 1e9))
+    hi = Vector((-1e9, -1e9, -1e9))
+    for o in obs:
+        for c in o.bound_box:
+            w = o.matrix_world @ Vector(c)
+            lo = Vector(map(min, lo, w))
+            hi = Vector(map(max, hi, w))
+    # Poly Haven models are true to size; only shrink one that would not fit its spot.
+    s = 1.0 if height is None else min(1.0, height / max(hi.z - lo.z, 1e-3))
+    root = bpy.data.objects.new(f"{name}_root", None)
+    col_home.objects.link(root)
+    for o in obs:
+        col_home.objects.link(o)
+        o.parent = root
+        o.location -= Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
+    root.scale = (s, s, s)
+    root.location = (centre[0], centre[1], z)
+    root.rotation_euler = (0, 0, turn)
+
+
+# A 1.35 m leafy plant in a terracotta pot, a 0.84 m one, and a small succulent.
+PLANTS = {"plantTall": "potted_plant_01", "plant": "potted_plant_02", "planter": "potted_plant_02"}
+for it in data["items"]:
+    model = PLANTS.get(it["kind"])
+    if not model:
+        continue
+    for key in [t for t in objects if t.startswith(f"item:{it['i']}:")]:
+        bpy.data.objects.remove(objects.pop(key))
+    place_model(model, it["centre"], None, it["z"], turn=(it["i"] * 1.7) % 6.28)
+
+# ---------------------------------------------------------------- daylight and render settings
+
+outside.sky_light(scene)
+cy = outside.cycles(scene, SAMPLES)
+cy.max_bounces = 12
+cy.diffuse_bounces = 5
+cy.glossy_bounces = 4
+cy.transmission_bounces = 8
+cy.transparent_max_bounces = 8
+cy.sample_clamp_indirect = 8.0
+cy.caustics_reflective = False
+cy.caustics_refractive = False
+# What clear glass looks out on is left transparent (the walk-through fills it by floor).
+scene.render.film_transparent = True
+cy.film_transparent_glass = True
+cy.film_transparent_roughness = 0.1
+outside.look(scene)
+scene.render.image_settings.file_format = "PNG"
+scene.render.image_settings.color_mode = "RGBA"
+scene.render.image_settings.color_depth = "8"
+
+# ---------------------------------------------------------------- the camera
+
+cd = bpy.data.cameras.new("view")
+cd.type = "PANO"
+cd.panorama_type = "EQUIRECTANGULAR"
+cd.clip_start = 0.05
+cam = bpy.data.objects.new("view", cd)
+scene.collection.objects.link(cam)
+scene.camera = cam
+
+if opts["save"]:
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(opts["save"]))
+
+def rendered(path, w, h):
+    """A finished render of this size is already there (a PNG's size is in its header)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return False
+    return head[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", head[16:24]) == (w, h)
+
+
+outdir = os.path.join(CACHE, "out", TYPE)
+os.makedirs(outdir, exist_ok=True)
+
+
+def shoot(path, lon, lat, ppd, samples):
+    """One equirectangular render from the camera as it stands; skipped with --keep if done."""
+    cd.longitude_min, cd.longitude_max = -lon / 2, lon / 2
+    cd.latitude_min, cd.latitude_max = -lat, lat
+    scene.render.resolution_x = int(round(math.degrees(lon) * ppd))
+    scene.render.resolution_y = int(round(math.degrees(2 * lat) * ppd))
+    scene.render.resolution_percentage = 100
+    scene.render.filepath = path
+    cy.samples = samples
+    if KEEP and rendered(path, scene.render.resolution_x, scene.render.resolution_y):
+        print(f"keeping {os.path.basename(path)}", flush=True)
+        return
+    print(f"rendering {os.path.basename(path)} {scene.render.resolution_x}x{scene.render.resolution_y}", flush=True)
+    bpy.ops.render.render(write_still=True)
+
+
+for room in data["rooms"]:
+    if ONLY and room["slug"] not in ONLY:
+        continue
+    v = room["view"]
+    # Doors standing open in this room (and the one you came in by) are swung right back:
+    # leave their leaves out of the shot.
+    leaves = {f"opening:{o}:leaf" for o in room.get("leaves", [v.get("via", -1)])}
+    hidden = [ob for key, ob in objects.items() if key.split("|")[0] in leaves]
+    for ob in hidden:
+        ob.hide_render = True
+    cam.location = (v["at"][0], v["at"][1], EYE)
+    cam.rotation_euler = (math.radians(90), 0, v["turn"])
+    shoot(os.path.join(outdir, f"{room['slug']}.png"), v["span"], math.radians(LAT), PPD, SAMPLES)
+    if FILL:
+        shoot(os.path.join(outdir, f"{room['slug']}.all.png"), 2 * math.pi, math.pi / 2, float(opts["fillppd"]), int(opts["fillsamples"]))
+    for ob in hidden:
+        ob.hide_render = False
+print("done", flush=True)

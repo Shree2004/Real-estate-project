@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { floorSummary, formatArea, formatINR, type Project, type Tower, type UnitStatus } from '@re/shared';
 import { useViewer } from '../../store/viewer';
 import { TimeToggle } from './TimeToggle';
+import { LegalLine } from '../../components/Legal';
 
 const STATUS_LABEL: Record<UnitStatus, string> = { available: 'Available', hold: 'On hold', sold: 'Sold' };
 const STATUS_BG: Record<UnitStatus, string> = {
@@ -154,7 +155,7 @@ export function FloorDetails({ project, tower, onOpen }: { project: Project; tow
                   ))}
                 </ul>
                 <div className="mt-auto flex h-11 w-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-[12.5px] text-white/60">
-                  Hover a floor on the tower
+                  Point to a floor on the tower
                 </div>
               </motion.div>
             )}
@@ -203,6 +204,7 @@ export function FloorDetails({ project, tower, onOpen }: { project: Project; tow
           </div>
         )}
         <TimeToggle className="mt-3" />
+        <LegalLine className="mt-2.5 px-1 text-center" />
       </div>
     </>
   );

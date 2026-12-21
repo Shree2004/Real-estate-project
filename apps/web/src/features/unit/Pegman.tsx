@@ -42,7 +42,7 @@ export function Pegman({
   return (
     <>
       <button
-        aria-label="Walk in 360°: drag the figure into a room, or tap to step in"
+        aria-label="Walk through: drag the figure into a room, or tap to step in"
         title="Drag into a room to step inside"
         className={`group glass-strong flex touch-none items-center gap-2.5 rounded-full p-1.5 select-none ${compact ? '' : 'pr-4'}`}
         onPointerDown={(e) => {
@@ -79,6 +79,10 @@ export function Pegman({
           }
         }}
         onPointerCancel={end}
+        onClick={(e) => {
+          // Enter or Space (a click with no pointer behind it).
+          if (e.detail === 0) onTap();
+        }}
       >
         <span
           className={`grid place-items-center rounded-full bg-brass-300 text-ink-950 shadow-[0_6px_16px_-4px_rgba(0,0,0,.6)] ring-2 ring-white/80 transition-transform duration-200 group-hover:-translate-y-0.5 ${compact ? 'size-9' : 'size-10'}`}
@@ -88,7 +92,7 @@ export function Pegman({
         </span>
         {!compact && (
           <span className="text-left leading-tight">
-            <span className="block text-[12.5px] font-semibold text-white">Walk in 360°</span>
+            <span className="block text-[12.5px] font-semibold text-white">Walk through</span>
             <span className="block text-[10.5px] text-white/55">Drag me into a room</span>
           </span>
         )}
