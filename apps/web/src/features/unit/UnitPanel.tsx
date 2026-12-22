@@ -225,7 +225,7 @@ export function HomeSections({
         <p className="mt-0.5 text-[12px] text-white/70">
           {info.side} · faces {info.facing}
         </p>
-        <dl className="mt-3 grid grid-cols-3 gap-1.5">
+        <dl className="mt-3 grid grid-cols-[1.4fr_1fr_1fr] gap-1.5">
           {[
             ['Carpet', formatArea(type.carpetArea)],
             ['Beds', String(type.beds)],
@@ -233,7 +233,7 @@ export function HomeSections({
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg border border-white/10 bg-black/15 px-2.5 py-2">
               <dt className="text-[9.5px] tracking-[0.14em] text-white/60 uppercase">{k}</dt>
-              <dd className="mt-0.5 text-[13px] font-semibold text-white tabular-nums">{v}</dd>
+              <dd className="mt-0.5 text-[13px] font-semibold whitespace-nowrap text-white tabular-nums">{v}</dd>
             </div>
           ))}
         </dl>

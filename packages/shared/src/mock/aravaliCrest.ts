@@ -29,40 +29,8 @@ const TOWERS: { id: string; name: string; floors: number; seed: number; unitPref
   { id: 'tower-b', name: 'Tower B', floors: 32, seed: 19, unitPrefix: 'B' },
 ];
 
-/**
- * The render with its floors calibrated, in frame px (1122 square; see apps/web/scripts/bake_hero.py).
- * One face per block of each tower, fitted to that block's own floor slabs. The central block
- * comes first and numbers the floors; the side blocks follow it. Tower B is moved so it is
- * centred where Tower A stands; the page pans across to where it is in the render.
- */
-const FRAME = { width: 1122, height: 1122, assets: '/assets/hero' };
-const elevations: Record<string, TowerElevation> = {
-  'tower-a': {
-    ...FRAME,
-    outline: [
-      [249.5, 1122], [249.5, 208], [259.5, 207], [275.5, 196], [291.5, 193], [343.5, 195], [351.5, 185], [363.5, 161],
-      [375.5, 153], [383.5, 142], [503, 170], [507.5, 251], [546.5, 259], [546.5, 1122],
-    ],
-    faces: [
-      { wing: 0, facing: 'right', bays: 0, levels: [42, 0], quad: [[381, 219.1], [505.5, 219.1], [505.5, 912.1], [381, 912.1]] },
-      { wing: 0, facing: 'right', bays: 0, levels: [44, 0], quad: [[249.5, 211.6], [286, 211.6], [286, 919.1], [249.5, 919.1]], follows: true },
-      { wing: 0, facing: 'right', bays: 0, levels: [44, 0], quad: [[286, 218.8], [381, 218.8], [381, 916.8], [286, 916.8]], follows: true },
-      { wing: 0, facing: 'right', bays: 0, levels: [44, 0], quad: [[505.5, 263], [546.5, 263], [546.5, 912.6], [505.5, 912.6]], follows: true },
-    ],
-  },
-  'tower-b': {
-    ...FRAME,
-    outline: [
-      [278.5, 1122], [278.5, 437], [304.5, 417], [316.5, 419], [352.5, 395], [360.5, 386], [364.5, 365], [388.5, 362],
-      [480, 385], [484.5, 441], [517, 446], [517, 1122],
-    ],
-    faces: [
-      { wing: 0, facing: 'right', bays: 0, levels: [32, 0], quad: [[375, 410.1], [482, 410.1], [482, 905.3], [375, 905.3]] },
-      { wing: 0, facing: 'right', bays: 0, levels: [33, 0], quad: [[278.5, 424.4], [375, 424.4], [375, 908.1], [278.5, 908.1]], follows: true },
-      { wing: 0, facing: 'right', bays: 0, levels: [34, 0], quad: [[482, 448.4], [517, 448.4], [517, 905.8], [482, 905.8]], follows: true },
-    ],
-  },
-};
+/** Both towers stand in one scene, built in 3D by tools/render/tower.py. */
+const elevation: TowerElevation = { assets: '/assets/hero' };
 
 // Carpet areas as the builder's plan states them.
 const unitTypes = [
@@ -104,7 +72,7 @@ function buildTower(t: (typeof TOWERS)[number]) {
       });
     }
   }
-  return { id: t.id, name: t.name, elevation: elevations[t.id], floors };
+  return { id: t.id, name: t.name, elevation, floors };
 }
 const towers = TOWERS.map(buildTower);
 

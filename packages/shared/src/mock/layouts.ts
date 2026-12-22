@@ -423,7 +423,7 @@ export const LAYOUT_2BHK = drawn({
     ['sink', 40.45, 12.4, 2, 3, 'right'],
     ['hob', 40.45, 16.4, 2, 2.2, 'right'],
     ['uppers', 37.1, 9, 3.3, 1.15, 'top'],
-    ['purifier', 37.3, 11.05, 0.8, 0.45, 'top', 3.3, 1.3],
+    ['purifier', 37.3, 9, 0.8, 0.45, 'top', 3.3, 1.3],
     ['fridge', 34.5, 12.9, 2.4, 2.6, 'left'],
     ['appliance', 34.5, 15.6, 2, 2.3, 'left'],
     // Utility.

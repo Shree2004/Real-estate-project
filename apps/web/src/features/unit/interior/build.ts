@@ -893,7 +893,8 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
       break;
     }
     case 'sink': {
-      const onCounter = roomItems.some((o) => o !== it && o.kind === 'counter' && overlap(o, it));
+      // Only touching the end of a counter (an L-shaped kitchen) it needs its own cabinet.
+      const onCounter = roomItems.some((o) => o !== it && o.kind === 'counter' && shared(o, it) > 0.6);
       if (!onCounter) {
         k.box('walnutDark', 0, 0, 0.05, W, 0.35, D - 0.2);
         k.box('walnut', 0, 0.35, -0.02, W, 2.48, D - 0.04);
@@ -1275,4 +1276,6 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
   }
 }
 
-const overlap = (a: Item, b: Item) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.d && b.y < a.y + a.d;
+/** How much of b's footprint lies on a's. */
+const shared = (a: Item, b: Item) =>
+  (Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y))) / (b.w * b.d);

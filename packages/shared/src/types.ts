@@ -13,47 +13,14 @@ export interface Branding {
   accent: string;
 }
 
-/** A point in photo pixels. */
+/** A point in pixels. */
 export type Point = [number, number];
 
-/**
- * One flat face of the building as it appears in the hero photo.
- * The quad's top and bottom edges lie on two floor lines; its left and right
- * edges are the face's vertical edges. Floor n spans level n − 1 (bottom) to n (top).
- */
-export interface FacadeFace {
-  /** Part of the building (0 = main tower, 1 = second tower…). */
-  wing: number;
-  /** Corners in photo pixels: top-left, top-right, bottom-right, bottom-left. */
-  quad: [Point, Point, Point, Point];
-  /** Floor level of the quad's top and bottom edges. */
-  levels: [number, number];
-  /** Window bays across the face, for lighting windows at night (0 = blank wall). */
-  bays: number;
-  /** Which way the face turns, for sun shading. */
-  facing: 'left' | 'right';
-  /**
-   * The face keeps its own storey grid (levels count its own storeys), and floors are numbered
-   * by the tower's first face: floor n here is this face's storey at the height of floor n there.
-   * For blocks whose storeys don't quite line up with the main block's.
-   */
-  follows?: boolean;
-}
-
-/** The tower as a calibrated photograph: floors are mapped onto it in 2D. */
+/** How the tower is shown on the front page: the 3D renders and scenery made for it. */
 export interface TowerElevation {
-  /**
-   * Photo frame size in pixels; faces and outline use these pixels. Every tower of a
-   * project shares one frame, each drawn centred on the same spot (the page places them).
-   */
-  width: number;
-  height: number;
-  /** Folder with the baked layers (sky, building, foreground, night windows). */
+  /** Folder with the towers' shapes and renders and the sky and gardens round them (hero/scene.ts). */
   assets: string;
-  /** Building silhouette in photo pixels. */
-  outline: Point[];
-  faces: FacadeFace[];
-  /** Photo credit; omitted for the developer's own render. */
+  /** Picture credit; omitted for the developer's own render. */
   credit?: { author: string; source: string; url: string };
 }
 
@@ -71,7 +38,7 @@ export interface Tower {
 
 export interface FloorSlot {
   code: string;
-  /** Wing of the building the home sits in (see FacadeFace.wing). */
+  /** Wing of the building the home sits in (0 = the main one). */
   wing: number;
   unitTypeId: string;
   side: string;

@@ -2,7 +2,6 @@ import {
   forwardRef,
   useCallback,
   useEffect,
-  useId,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -12,14 +11,14 @@ import {
   type PointerEvent as RPointerEvent,
 } from 'react';
 import { floorSummary, type EstateView, type Point, type Project, type TimeOfDay, type Tower } from '@re/shared';
-import { floorAt, floorBands as bandsOf, floorQuad, insidePolygon, polygonPoints, prepareFaces, type PreparedFace } from './elevation';
 import { FloorCard } from './FloorCard';
-import { useHeroAssets, type HeroManifest, type LayerRect } from './useHeroAssets';
+import { extent, floorCentre, floorEnd, pick, project as see, TIMES, toWorld, type Pose, type Vec3 } from './scene';
+import { useHeroAssets, type LayerRect } from './useHeroAssets';
 
 /**
- * The front page: the developer's render split into depth layers (sky, towers,
- * foreground) that move with parallax, are shown at day, sunset or night, and
- * let you pick a floor. Hovering a floor leans in a little; clicking flies the camera into it.
+ * The front page: both towers in 3D (see towerGL.ts) between the sky and the gardens of the
+ * developer's render. The camera drifts round the building, leans in on the floor you point at,
+ * and flies into the one you click.
  */
 
 export interface HeroHandle {
@@ -56,53 +55,51 @@ interface Props {
   onEmptyClick?: () => void;
 }
 
-// How far each layer reacts: parallax, zoom and intro, relative to the building.
-const DEPTH = {
-  sky: { par: 0.25, zoom: 0.45, intro: 0.45 },
-  building: { par: 1, zoom: 1, intro: 1 },
-  fg: { par: 2.1, zoom: 1.85, intro: 1.8 },
-} as const;
 /**
  * How far the view leans in on a hovered floor (the floors are small on a 40-storey tower).
  * Every layer leans the same, so the trees never slide off the ground behind them.
  */
 const HOVER_ZOOM = 1.22;
-type LayerName = keyof typeof DEPTH;
-/**
- * Going between towers turns the camera a little on the spot: the view pans across the render
- * until the next tower stands in the middle. While it moves, the trees slide a touch further and
- * the sky a touch less, for depth; at rest everything is exactly the render.
- */
-const TURN_S = 1.35;
-const TURN_DEPTH = { sky: -0.05, fg: 0.06 };
 
-const ZOOM_IN_S = 1.55;
-const ZOOM_OUT_S = 1.35;
-const INTRO_S = 2.6;
+/** How far the camera moves with the pointer, metres each way (the towers are some 220 m off). */
+const ORBIT = { x: 19, z: 4.5 };
+/** Trees shift against the camera's move and the sky a little with it: px per metre, per 1000 px of frame. */
+const DRIFT = { sky: 0.3, fg: -0.8 };
 
-const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+/** Going between towers: seconds, the extra swing on the way, and how far round it ends up (metres). */
+const TURN_S = 1.6;
+const TURN_SWING = 24;
+const TURN_REST = 12;
+
+const FLY_IN_S = 1.9;
+const FLY_OUT_S = 1.7;
+const INTRO_S = 3;
+/** The opening still glides to a stop after this much of it, but floors can be picked. */
+const INTRO_FREE = 0.45;
+/** Of the fly-in's enlargement, how much is the camera really travelling (the rest is its lens). */
+const TRAVEL = 0.55;
+
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 interface Layout {
   vw: number;
   vh: number;
-  /** Frame (square photo) size and top-left, px. */
+  /** Frame (square render) size and top-left, px. */
   F: number;
   X0: number;
   Y0: number;
   mobile: boolean;
 }
 
-/** Fits the photo to the hero frame (vw × vh is the frame's own size, not the window's). */
+/** Fits the render to the stage (vw × vh is the stage's own size, not the window's). */
 function computeLayout(
   vw: number,
   vh: number,
-  roof: number,
-  bWidth: number,
-  bCentre: number,
+  { roof, width, centre }: { roof: number; width: number; centre: number },
   mobileTop: number,
   /** Another tower stands behind: on phones, leave room for it on the right. */
   multi: boolean,
@@ -111,97 +108,64 @@ function computeLayout(
   if (mobile) {
     // Phones: the tower sits between the header and the bottom card.
     const bottom = vh - 120;
-    const F = Math.min((bottom - mobileTop) / (1 - roof), ((multi ? 0.68 : 0.9) * vw) / bWidth);
-    return { vw, vh, F, X0: vw * (multi ? 0.38 : 0.5) - bCentre * F, Y0: bottom - F, mobile };
+    const F = Math.min((bottom - mobileTop) / (1 - roof), ((multi ? 0.68 : 0.9) * vw) / width);
+    return { vw, vh, F, X0: vw * (multi ? 0.38 : 0.5) - centre * F, Y0: bottom - F, mobile };
   }
   // Towers close: roof just under the header, and the bottom edge just past the road, so the
   // trees in front take a thin strip and the towers fill the height.
   const top = 92;
   const ground = 0.88;
-  const F = Math.min((vh - top) / (ground - roof), (0.62 * vw) / bWidth);
-  return { vw, vh, F, X0: vw * (multi ? 0.46 : 0.5) - bCentre * F, Y0: vh - ground * F, mobile };
+  const F = Math.min((vh - top) / (ground - roof), (0.62 * vw) / width);
+  return { vw, vh, F, X0: vw * (multi ? 0.46 : 0.5) - centre * F, Y0: vh - ground * F, mobile };
 }
 
-const rectStyle = (r: LayerRect, L: Layout): CSSProperties => ({
+const rectStyle = (r: LayerRect, L: Layout, k = 1): CSSProperties => ({
   position: 'absolute',
-  left: L.X0 + r.x * L.F,
-  top: L.Y0 + r.y * L.F,
-  width: r.w * L.F,
-  height: r.h * L.F,
+  left: (L.X0 + r.x * L.F) * k,
+  top: (L.Y0 + r.y * L.F) * k,
+  width: r.w * L.F * k,
+  height: r.h * L.F * k,
+  maxWidth: 'none',
 });
 
-/** Overlay restricted to a layer's own pixels (alpha mask = the layer image). */
-const masked = (url: string): CSSProperties => ({
-  WebkitMaskImage: `url(${url})`,
-  maskImage: `url(${url})`,
-  WebkitMaskSize: '100% 100%',
-  maskSize: '100% 100%',
-});
-
-// CSS grades. Day and sunset are baked layers as they are (day is graded from the render in the
-// bake); night darkens the sunset layers. Filter lists keep the same functions so they animate.
-const GRADE: Record<TimeOfDay, Record<LayerName, string>> = {
-  day: {
-    sky: 'brightness(1) saturate(1) contrast(1) sepia(0) hue-rotate(0deg)',
-    building: 'brightness(1) saturate(1) contrast(1) sepia(0) hue-rotate(0deg)',
-    fg: 'brightness(1) saturate(1) contrast(1) sepia(0) hue-rotate(0deg)',
-  },
-  sunset: {
-    sky: 'brightness(1) saturate(1.04) contrast(1.02) sepia(0) hue-rotate(0deg)',
-    building: 'brightness(1) saturate(1.03) contrast(1.02) sepia(0) hue-rotate(0deg)',
-    fg: 'brightness(1) saturate(1.03) contrast(1.02) sepia(0) hue-rotate(0deg)',
-  },
-  night: {
-    sky: 'brightness(0.62) saturate(1) contrast(1.15) sepia(0) hue-rotate(0deg)',
-    building: 'brightness(0.52) saturate(0.85) contrast(1.08) sepia(0) hue-rotate(0deg)',
-    fg: 'brightness(0.32) saturate(0.9) contrast(1.05) sepia(0) hue-rotate(0deg)',
-  },
+/** Enlarge a view about a stage point. */
+const enlarge = (p: Pose, [ox, oy]: Point, s: number) => {
+  p.m *= s;
+  p.px = ox + s * (p.px - ox);
+  p.py = oy + s * (p.py - oy);
 };
 
-const fade = (on: boolean, extra?: CSSProperties): CSSProperties => ({
-  opacity: on ? 1 : 0,
-  transition: 'opacity 1.2s ease',
-  ...extra,
-});
+/** The gardens are laid out this much larger and scaled back, so leaning in keeps them sharp. */
+const FG_K = 1.25;
+
+interface Flight {
+  floor: number;
+  /** The point flown to, and the stage point that stays put meanwhile. */
+  T: Vec3;
+  O: Point;
+  /** How much larger the floor gets. */
+  Z: number;
+  from: number;
+  to: number;
+  t: number;
+  dur: number;
+  done?: () => void;
+}
 
 export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, views, viewIndex, onTowerClick, onEmptyClick },
   ref,
 ) {
-  const el = tower.elevation;
-  const { manifest, error } = useHeroAssets(el.assets);
-  /** Floor faces of every tower; each tower is drawn centred on the same spot of the frame. */
-  const facesOf = useMemo(
-    () => Object.fromEntries(project.towers.map((t) => [t.id, prepareFaces(t.elevation)])) as Record<string, PreparedFace[]>,
-    [project.towers],
-  );
-  const faces = facesOf[tower.id];
-  const floorCount = tower.floors.length;
+  const assets = tower.elevation.assets;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const moving = useRef<() => boolean>(() => false);
+  const { data, shown, error, flat, gl } = useHeroAssets(assets, time, canvasRef, moving);
+  const ready = shown !== null;
+  const estate = data?.estate;
+  const towers = project.towers;
+  const reduced = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
 
-  // Extent of the first tower in photo fractions, for framing. Every view frames the same way,
-  // so nothing jumps when the camera arrives at another tower.
-  const refEl = project.towers[0].elevation;
-  const frameInfo = useMemo(() => {
-    const xs = refEl.outline.map((p) => p[0]);
-    const ys = refEl.outline.map((p) => p[1]);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    return { roof: Math.min(...ys) / refEl.height, width: (maxX - minX) / refEl.width, centre: (minX + maxX) / 2 / refEl.width };
-  }, [refEl]);
-  /** Each tower's own extent, frame px, for clicking a tower in the background. */
-  const boundsOf = useMemo(
-    () =>
-      Object.fromEntries(
-        project.towers.map((t) => {
-          const xs = t.elevation.outline.map((p) => p[0]);
-          const ys = t.elevation.outline.map((p) => p[1]);
-          return [t.id, { x0: Math.min(...xs), x1: Math.max(...xs), top: Math.min(...ys) }];
-        }),
-      ),
-    [project.towers],
-  );
-
-  // The stage fills its parent (the rounded frame); measure that, not the window.
+  // The stage fills its parent; measure that, not the window.
   const [size, setSize] = useState(() => ({ vw: window.innerWidth, vh: window.innerHeight }));
   const rootEl = useRef<HTMLDivElement | null>(null);
   const observer = useRef<ResizeObserver | null>(null);
@@ -223,315 +187,342 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     const r = rootEl.current?.getBoundingClientRect();
     return r ? [clientX - r.left, clientY - r.top] : [clientX, clientY];
   };
+
+  // Every view frames the first tower's way, so nothing jumps when the camera arrives at another.
   const L = useMemo(
-    () => computeLayout(size.vw, size.vh, frameInfo.roof, frameInfo.width, frameInfo.centre, mobileTop, project.towers.length > 1),
-    [size, frameInfo, mobileTop, project.towers.length],
+    () => computeLayout(size.vw, size.vh, estate ? extent(estate, towers[0].id) : { roof: 0.12, width: 0.26, centre: 0.35 }, mobileTop, towers.length > 1),
+    [size, estate, towers, mobileTop],
   );
   const layoutRef = useRef(L);
   layoutRef.current = L;
 
-  const toScreen = useCallback(
-    ([x, y]: Point): Point => [L.X0 + (x / el.width) * L.F, L.Y0 + (y / el.height) * L.F],
-    [L, el],
+  /** Where each view's tower stands in the render, right of the first one (frame widths). */
+  const pans = useMemo(
+    () => views.map((v) => (estate ? extent(estate, v.towerId).centre - extent(estate, towers[0].id).centre : 0)),
+    [estate, views, towers],
+  );
+  /** The view with the camera at rest. */
+  const restPose = useCallback(
+    (lay: Layout, pan: number): Pose => {
+      const c = estate!.camera;
+      const m = lay.F / c.frame;
+      return { x: 0, y: 0, z: c.eye, m, px: lay.X0 - pan * lay.F + c.cx * m, py: lay.Y0 + c.horizon * m };
+    },
+    [estate],
   );
 
   // ---------- animation state, driven by one rAF loop ----------
-  const layerRefs = useRef<Record<LayerName, HTMLDivElement | null>>({ sky: null, building: null, fg: null });
+  const skyRef = useRef<HTMLDivElement>(null);
+  const fgRef = useRef<HTMLDivElement>(null);
+  const flatRef = useRef<HTMLDivElement>(null);
+  const shadeRef = useRef<HTMLDivElement>(null);
   const coverRef = useRef<HTMLDivElement>(null);
-  const dimRef = useRef<SVGGElement>(null);
-  /** Floor card layer: above the trees and every tower, moving with the building layer. */
+  /** Floor card layer: above the trees and every tower, leaning in with the view. */
   const overlayRef = useRef<HTMLDivElement>(null);
   const anim = useRef({
+    clock: 0,
     pointer: [0, 0] as Point,
     smoothed: [0, 0] as Point,
-    intro: { t0: 0, active: false },
-    zoom: null as null | { floor: number; P: Point; Z: number; from: number; to: number; t0: number; dur: number; done?: () => void },
-    p: 0,
-    turn: null as null | { t0: number; dur: number; from: number; to: number; onSwap?: () => void },
-    /** Lean-in on the hovered floor: scale and its origin (stage px). */
-    hover: { s: 1, O: [0, 0] as Point },
-    /** Whether the layers are currently promoted for movement (will-change). */
-    composited: false,
-    /** The scale the layers were last painted at; frames left with promotion off to repaint sharp. */
-    paintedScale: 1,
-    repaint: 0,
+    intro: { t: 0, active: false },
+    flight: null as Flight | null,
+    turn: null as null | { t: number; dur: number; from: number; to: number; onSwap?: () => void },
+    /** Lean-in on the hovered floor: scale and the stage point it is about. */
+    lean: { s: 1, O: [0, 0] as Point },
+    /** The lit band: bottom (m) and strength. */
+    band: { z: 0, k: 0 },
+    time: { from: time, to: time, t: 1 },
+    /** The view as last drawn, for telling what is under the pointer. */
+    pose: null as Pose | null,
   });
-  /** Centre of the hovered floor on the stage, or null; the animation loop leans in on it. */
-  const hoverAt = useRef<Point | null>(null);
-  const viewIdxRef = useRef(viewIndex);
-  viewIdxRef.current = viewIndex;
+  const state = useRef({ viewIndex, hovered, tower, shown });
+  state.current = { viewIndex, hovered, tower, shown };
+  moving.current = () => {
+    const a = anim.current;
+    return Boolean(a.flight || a.turn || a.intro.active);
+  };
 
-  const towers = project.towers;
-  /** How far the view is panned at each stop: its tower's place in the render, frame units. */
-  const panOf = useCallback((i: number) => manifest?.towers[views[i]?.towerId]?.offset ?? 0, [manifest, views]);
-  const panRef = useRef(panOf);
-  panRef.current = panOf;
-  const skyRef = useRef<HTMLDivElement>(null);
-  const fgSetRef = useRef<HTMLDivElement>(null);
+  const opening = () => anim.current.intro.active && anim.current.intro.t < INTRO_FREE;
 
-  // One copy of the building per tower, each standing in its own place on the plot.
-  const instRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [zooming, setZooming] = useState(false);
   const [turning, setTurning] = useState(false);
-  const reduced = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
 
-  /** Band of a floor across all faces, photo px. */
-  const floorBands = useCallback((n: number) => bandsOf(faces, n), [faces]);
-
-  const zoomTarget = useCallback(
-    (n: number) => {
+  /** Set off from how the view stands now, towards (or away from) a floor. */
+  const fly = useCallback(
+    (floor: number, from: number, to: number, done: () => void) => {
       const lay = layoutRef.current;
-      const pts = floorBands(n).flat();
-      const xs = pts.map((p) => p[0]);
-      const ys = pts.map((p) => p[1]);
-      const [cx, cy] = toScreen([(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]);
-      const widthPx = ((Math.max(...xs) - Math.min(...xs)) / el.width) * lay.F;
-      const Z = Math.min(4.2, Math.max(2, (lay.vw * (lay.mobile ? 0.92 : 0.7)) / widthPx));
-      return { P: [cx, cy] as Point, Z };
+      const t = estate!.towers[tower.id];
+      const T = floorCentre(estate!, t, floor);
+      const a = anim.current;
+      const pose = restPose(lay, pans[viewIndex]);
+      enlarge(pose, a.lean.O, a.lean.s);
+      const S = see(estate!, pose, T);
+      const across = see(estate!, pose, floorEnd(estate!, t, floor))[0] - see(estate!, pose, toWorld(estate!, t, t.left, t.setback, T[2]))[0];
+      const Z = reduced ? 1.5 : Math.min(5 / a.lean.s, Math.max(2.2, ((lay.mobile ? 1.3 : 0.92) * lay.vw) / across));
+      // Enlarging about this point brings the floor to the middle of the stage.
+      const O: Point = [(Z * S[0] - lay.vw / 2) / (Z - 1), (Z * S[1] - lay.vh / 2) / (Z - 1)];
+      a.flight = { floor, T, O, Z, from, to, t: 0, dur: reduced ? 0.5 : to > from ? FLY_IN_S : FLY_OUT_S, done };
     },
-    [floorBands, toScreen, el.width],
-  );
-
-  const startZoom = useCallback(
-    (floor: number, from: number, to: number, done?: () => void) => {
-      const { P, Z } = zoomTarget(floor);
-      const dur = (to > from ? ZOOM_IN_S : ZOOM_OUT_S) * (reduced ? 0.4 : 1);
-      anim.current.zoom = { floor, P, Z, from, to, t0: performance.now(), dur, done };
-      anim.current.p = from;
-    },
-    [zoomTarget, reduced],
+    [estate, tower.id, viewIndex, pans, restPose, reduced],
   );
 
   const zoomTo = useCallback(
     (floor: number) => {
-      if (anim.current.zoom || anim.current.turn || anim.current.intro.active || !manifest) return;
+      const a = anim.current;
+      if (a.flight || a.turn || opening() || !ready) return;
       onHover(floor);
       setZooming(true);
       onZoomStart?.();
-      startZoom(floor, 0, 1, () => onEnterFloor(floor));
+      fly(floor, 0, 1, () => onEnterFloor(floor));
     },
-    [manifest, onHover, onZoomStart, onEnterFloor, startZoom],
+    [ready, onHover, onZoomStart, onEnterFloor, fly],
   );
   const turn = useCallback(
     (to: number, onSwap: () => void) => {
-      if (anim.current.zoom || anim.current.turn || !manifest || to === viewIndex) return;
+      const a = anim.current;
+      if (a.flight || a.turn || !ready || to === viewIndex) return;
       onHover(null);
       setTurning(true);
-      // Going back retraces the same pan.
-      const dur = TURN_S * (reduced ? 0.5 : 1);
-      anim.current.turn = { t0: performance.now(), dur, from: viewIndex, to, onSwap };
+      a.turn = { t: 0, dur: TURN_S * (reduced ? 0.5 : 1), from: viewIndex, to, onSwap };
     },
-    [manifest, onHover, reduced, viewIndex],
+    [ready, onHover, reduced, viewIndex],
   );
   useImperativeHandle(ref, () => ({ zoomTo, turn }), [zoomTo, turn]);
 
   // Intro, or pull back out of the floor we came from.
   const started = useRef(false);
   useEffect(() => {
-    if (!manifest || started.current) return;
+    if (!ready || started.current) return;
     started.current = true;
     if (returnFrom) {
       onHover(returnFrom);
-      startZoom(returnFrom, 1, 0, () => {
-        anim.current.zoom = null;
+      fly(returnFrom, 1, 0, () => {
+        anim.current.flight = null;
         setZooming(false);
         onZoomEnd?.();
       });
       setZooming(true);
     } else {
-      anim.current.intro = { t0: performance.now(), active: !reduced };
+      anim.current.intro = { t: 0, active: !reduced };
     }
-  }, [manifest, returnFrom, startZoom, onHover, onZoomEnd, reduced]);
+  }, [ready, returnFrom, fly, onHover, onZoomEnd, reduced]);
 
   useEffect(() => {
-    if (!manifest) return;
+    if (!ready || !estate) return;
+    const pivots = views.map((v) => {
+      const t = estate.towers[v.towerId];
+      return toWorld(estate, t, t.front / 2, t.setback / 2, 0);
+    });
     let raf = 0;
+    let last = performance.now();
     const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
       const a = anim.current;
       const lay = layoutRef.current;
+      const st = state.current;
+      // A slow frame moves things on by one frame's worth, never by a jump.
+      const dt = Math.min(0.04, Math.max(0, (now - last) / 1000));
+      last = now;
+      a.clock += dt;
       const C: Point = [lay.vw / 2, lay.vh / 2];
+      const toward = (rate: number) => 1 - Math.exp(-rate * dt);
 
-      // Pointer parallax with a slow idle drift so the scene never feels frozen.
-      const drift = reduced ? [0, 0] : [Math.sin(now / 7000) * 0.22, Math.cos(now / 9000) * 0.18];
-      a.smoothed[0] += (a.pointer[0] + drift[0] - a.smoothed[0]) * 0.05;
-      a.smoothed[1] += (a.pointer[1] + drift[1] - a.smoothed[1]) * 0.05;
-      const amp = lay.mobile ? 4 : 10;
+      // ---- Where the camera is: following the pointer, with a slow drift so it never sits still.
+      const calm = reduced ? 0 : 1;
+      const wander: Point = [Math.sin(a.clock / 5.5) * 0.3 * calm, Math.sin(a.clock / 7.5 + 1) * 0.25 * calm];
+      const keen = toward(3.2);
+      a.smoothed[0] += ((reduced ? 0 : a.pointer[0]) + wander[0] - a.smoothed[0]) * keen;
+      a.smoothed[1] += ((reduced ? 0 : a.pointer[1]) + wander[1] - a.smoothed[1]) * keen;
 
-      // Zoom progress.
-      let p = 0;
-      let P: Point = C;
-      let Z = 1;
-      if (a.zoom) {
-        const z = a.zoom;
-        const t = Math.min(1, (now - z.t0) / (z.dur * 1000));
-        p = z.from + (z.to - z.from) * ease(t);
-        P = z.P;
-        Z = z.Z;
-        if (t >= 1 && z.done) {
-          const done = z.done;
-          z.done = undefined;
-          done();
-        }
-      }
-      a.p = p;
-
-      // Pan between towers. It holds the last pose until the page has made the new view active.
-      let pan = panRef.current(viewIdxRef.current);
+      let pan = pans[st.viewIndex];
+      let around = pan ? TURN_REST : 0;
       let swing = 0;
+      let pivot = pivots[st.viewIndex];
       if (a.turn) {
         const tr = a.turn;
-        const t = Math.min(1, (now - tr.t0) / (tr.dur * 1000));
-        const e = t * t * t * (t * (6 * t - 15) + 10);
-        const p0 = panRef.current(tr.from);
-        const p1 = panRef.current(tr.to);
-        pan = p0 + (p1 - p0) * e;
-        swing = Math.sin(Math.PI * t) * (p1 - p0);
-        if (t >= 1) {
+        tr.t = Math.min(1, tr.t + dt / tr.dur);
+        const e = tr.t * tr.t * tr.t * (tr.t * (6 * tr.t - 15) + 10);
+        pan = mix(pans[tr.from], pans[tr.to], e);
+        around = mix(pans[tr.from] ? TURN_REST : 0, pans[tr.to] ? TURN_REST : 0, e);
+        swing = Math.sin(Math.PI * e) * TURN_SWING * Math.sign(pans[tr.to] - pans[tr.from]) * calm;
+        const [p, q] = [pivots[tr.from], pivots[tr.to]];
+        pivot = [mix(p[0], q[0], e), mix(p[1], q[1], e), 0];
+        // Holds the last pose until the page has made the new view active.
+        if (tr.t >= 1) {
           if (tr.onSwap) {
             const swap = tr.onSwap;
             tr.onSwap = undefined;
             swap();
           }
-          if (viewIdxRef.current === tr.to) {
+          if (st.viewIndex === tr.to) {
             a.turn = null;
             setTurning(false);
           }
         }
       }
-      towers.forEach((t) => {
-        const node = instRefs.current[t.id];
-        if (node) node.style.transform = `translate3d(${(((manifest.towers[t.id]?.offset ?? 0) - pan) * lay.F).toFixed(1)}px,0,0)`;
-      });
-      if (fgSetRef.current) fgSetRef.current.style.transform = `translate3d(${((-pan - swing * TURN_DEPTH.fg) * lay.F).toFixed(1)}px,0,0)`;
-      if (skyRef.current) skyRef.current.style.transform = `translate3d(${((-pan - swing * TURN_DEPTH.sky) * lay.F).toFixed(1)}px,0,0)`;
 
-      // Intro settle.
+      // ---- The opening: the camera comes round from the left and settles.
       let q = 0;
       let cover = 0;
       if (a.intro.active) {
-        const t = Math.min(1, (now - a.intro.t0) / (INTRO_S * 1000));
-        q = 1 - ease(t);
-        cover = 1 - smooth(0, 0.35, t);
-        if (t >= 1) a.intro.active = false;
+        a.intro.t = Math.min(1, a.intro.t + dt / INTRO_S);
+        q = Math.pow(1 - a.intro.t, 3);
+        cover = 1 - smooth(0, 0.3, a.intro.t);
+        if (a.intro.t >= 1) a.intro.active = false;
       }
 
-      // Lean in on the hovered floor, gently, and back out when nothing is hovered.
-      const hv = a.hover;
-      const at = hoverAt.current;
-      const lean = at && !a.zoom && !a.turn && !a.intro.active && !reduced ? HOVER_ZOOM : 1;
-      if (at && hv.s < 1.002) hv.O = [at[0], at[1]];
-      else if (at) {
-        hv.O[0] += (at[0] - hv.O[0]) * 0.1;
-        hv.O[1] += (at[1] - hv.O[1]) * 0.1;
+      // ---- The flight into a floor, or back out.
+      const f = a.flight;
+      let p = 0;
+      if (f) {
+        f.t = Math.min(1, f.t + dt / f.dur);
+        p = mix(f.from, f.to, smooth(0, 1, f.t));
+        cover = Math.max(cover, f.to > f.from ? smooth(0.74, 1, f.t) : 1 - smooth(0, 0.3, f.t));
       }
-      hv.s += (lean - hv.s) * 0.08;
-      if (Math.abs(hv.s - lean) < 0.0005) hv.s = lean;
-      // Layers stay composited, so the parallax drift and the pan between towers only move
-      // painted images (no repaint each frame). A composited layer keeps the sharpness it was
-      // painted at, so once a lean-in or zoom settles at a new scale, promotion is dropped for a
-      // couple of frames and the browser paints the towers again at their real size.
-      const scaling = Boolean(a.zoom || a.intro.active || hv.s !== lean);
-      if (!scaling && Math.abs(hv.s - a.paintedScale) > 0.001) {
-        a.paintedScale = hv.s;
-        a.repaint = 2;
-      }
-      const promote = scaling || a.repaint === 0;
-      if (a.repaint > 0) a.repaint--;
-      if (promote !== a.composited) {
-        a.composited = promote;
-        const panned = [...Object.values(layerRefs.current), ...Object.values(instRefs.current), skyRef.current, fgSetRef.current];
-        for (const n of panned) if (n) n.style.willChange = promote ? 'transform' : 'auto';
-      }
-      // The floor card keeps its own size while the view leans in.
-      overlayRef.current?.style.setProperty('--unlean', (1 / hv.s).toFixed(4));
+      const z = f ? Math.pow(f.Z, p) : 1;
 
-      for (const name of Object.keys(DEPTH) as LayerName[]) {
-        const node = layerRefs.current[name];
-        if (!node) continue;
-        const d = DEPTH[name];
-        const hs = hv.s;
-        const s = 1 + (Z - 1) * d.zoom * p;
-        const si = 1 + 0.07 * q * d.intro;
-        const cloud = name === 'sky' && !reduced ? Math.sin(now / 40000) * lay.F * 0.012 : 0;
-        const tx = (C[0] - P[0]) * p - a.smoothed[0] * amp * d.par * (1 - p) + cloud;
-        const ty = (C[1] - P[1]) * p - a.smoothed[1] * amp * 0.55 * d.par * (1 - p);
-        node.style.transform =
-          (hs !== 1 ? `translate(${hv.O[0].toFixed(1)}px,${hv.O[1].toFixed(1)}px) scale(${hs.toFixed(4)}) translate(${(-hv.O[0]).toFixed(1)}px,${(-hv.O[1]).toFixed(1)}px) ` : '') +
-          `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) ` +
-          `translate(${P[0]}px,${P[1]}px) scale(${s.toFixed(4)}) translate(${-P[0]}px,${-P[1]}px) ` +
-          `translate(${C[0]}px,${C[1]}px) scale(${si.toFixed(4)}) translate(${-C[0]}px,${-C[1]}px)`;
-        if (name === 'building' && overlayRef.current) overlayRef.current.style.transform = node.style.transform;
-        if (name === 'fg') {
-          node.style.opacity = String(1 - smooth(0.08, 0.5, p));
-          node.style.filter = p > 0.01 ? `blur(${(p * 18).toFixed(1)}px)` : '';
+      const loose = 1 - p;
+      const live = (a.smoothed[0] * ORBIT.x + swing) * loose - 42 * q;
+      const dx = live + around;
+      const dz = -a.smoothed[1] * ORBIT.z * loose + 5 * q;
+
+      // The camera moves; its lens shifts so the building stays in its place and only turns.
+      const pose = restPose(lay, pan);
+      const k = (pose.m * estate.camera.focal) / pivot[1];
+      pose.x += dx;
+      pose.z += dz;
+      pose.px += k * dx;
+      pose.py -= k * dz;
+      enlarge(pose, C, 1 + 0.09 * q);
+
+      // ---- Lean in on the hovered floor, and back out when nothing is hovered. A flight sets
+      // off from wherever the lean has got to.
+      const own = estate.towers[st.tower.id];
+      const lean = a.lean;
+      const at = st.hovered !== null && st.hovered <= own.floors && !a.turn && !opening() && !reduced
+        ? see(estate, restPose(lay, pan), floorCentre(estate, own, st.hovered))
+        : null;
+      if (!f) {
+        if (at && lean.s < 1.002) lean.O = [at[0], at[1]];
+        else if (at) {
+          const g = toward(6);
+          lean.O[0] += (at[0] - lean.O[0]) * g;
+          lean.O[1] += (at[1] - lean.O[1]) * g;
         }
+        const want = at ? HOVER_ZOOM : 1;
+        lean.s += (want - lean.s) * toward(4.6);
+        if (Math.abs(lean.s - want) < 0.0004) lean.s = want;
       }
-      if (dimRef.current) dimRef.current.style.opacity = String(smooth(0, 0.55, p) * 0.6);
-      if (coverRef.current) coverRef.current.style.opacity = String(Math.max(cover, smooth(0.6, 0.98, p)));
-      raf = requestAnimationFrame(tick);
+      enlarge(pose, lean.O, lean.s);
+
+      if (f) {
+        const S = see(estate, pose, f.T);
+        const D = Math.pow(z, TRAVEL);
+        const ahead = f.T[1] - pose.y;
+        // Travel along the line to the floor, coming round to face it and rising a little.
+        pose.x = f.T[0] + (pose.x - f.T[0]) / D + (reduced ? 0 : (ahead / D) * 0.13 * p);
+        pose.z = f.T[2] + ((pose.z - f.T[2]) / D) * (1 - 0.28 * p);
+        pose.y = f.T[1] - ahead / D;
+        pose.m *= z / D;
+        const now2 = see(estate, pose, f.T);
+        pose.px += f.O[0] + z * (S[0] - f.O[0]) - now2[0];
+        pose.py += f.O[1] + z * (S[1] - f.O[1]) - now2[1];
+      }
+      a.pose = pose;
+
+      // ---- The lit floor glides from storey to storey.
+      const band = a.band;
+      const goal = st.hovered !== null ? (st.hovered - 1) * estate.storey + 0.09 : null;
+      if (goal !== null) band.z = band.k < 0.05 ? goal : band.z + (goal - band.z) * toward(20);
+      band.k += ((goal !== null && !a.turn ? 1 : 0) - band.k) * toward(11);
+
+      // ---- Time of day.
+      const tm = a.time;
+      if (st.shown && st.shown !== tm.to) a.time = { from: tm.t > 0.5 ? tm.to : tm.from, to: st.shown, t: 0 };
+      else if (tm.t < 1) tm.t = Math.min(1, tm.t + dt / 1.2);
+
+      if (gl.current) {
+        gl.current.resize(lay.vw, lay.vh, Math.min(2, window.devicePixelRatio || 1));
+        gl.current.draw(pose, a.time.from, a.time.to, smooth(0, 1, a.time.t), {
+          tower: st.tower.id,
+          band: [band.z, band.z + estate.storey, band.k],
+          dim: smooth(0, 0.6, p) * 0.75,
+          garden: 1 - smooth(0.2, 0.6, p),
+        });
+      }
+
+      // ---- The sky and the gardens: flat pictures, moved by less and by more.
+      const layer = (node: HTMLDivElement | null, zoom: number, intro: number, sx: number, sy: number, unit = 1) => {
+        if (!node) return;
+        const i = 1 + intro * q;
+        let s = i;
+        let x = C[0] * (1 - i) + sx * i;
+        let y = C[1] * (1 - i) + sy * i;
+        for (const [O, by] of [[lean.O, lean.s], [f ? f.O : C, Math.pow(z, zoom)]] as [Point, number][]) {
+          s *= by;
+          x = O[0] + by * (x - O[0]);
+          y = O[1] + by * (y - O[1]);
+        }
+        node.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0) scale(${(s / unit).toFixed(5)})`;
+      };
+      const per = lay.F / 1000;
+      const cloud = Math.sin(a.clock / 40) * lay.F * 0.012 * calm;
+      layer(skyRef.current, 0.3, 0.03, -pan * lay.F + live * DRIFT.sky * per + cloud, dz * 0.4 * per);
+      layer(fgRef.current, 1.2, 0.13, -pan * lay.F + live * DRIFT.fg * per, dz * 1.3 * per, FG_K);
+      layer(flatRef.current, 1, 0.09, -pan * lay.F, 0);
+      if (fgRef.current) fgRef.current.style.opacity = String(1 - smooth(0.2, 0.6, p));
+      if (overlayRef.current) {
+        layer(overlayRef.current, 1, 0, 0, 0);
+        // The floor card keeps its own size while the view leans in.
+        overlayRef.current.style.setProperty('--unlean', (1 / lean.s).toFixed(4));
+      }
+      if (shadeRef.current) shadeRef.current.style.opacity = String(smooth(0, 0.6, p) * 0.5);
+      if (coverRef.current) coverRef.current.style.opacity = cover.toFixed(3);
+
+      if (f && f.t >= 1 && f.done) {
+        const done = f.done;
+        f.done = undefined;
+        done();
+      }
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [manifest, reduced, towers]);
-
+  }, [ready, estate, reduced, views, pans, restPose, gl]);
 
   // ---------- pointer → floor ----------
   const lastTap = useRef<number | null>(null);
-  /** Stage point with the hover lean-in taken off (as if the view were not leaning). */
-  const unlean = ([x, y]: Point): Point => {
-    const { s, O } = anim.current.hover;
-    return [O[0] + (x - O[0]) / s, O[1] + (y - O[1]) / s];
+  const pickFloor = (at: Point) => {
+    const pose = anim.current.pose;
+    return (estate && pose && pick(estate, tower.id, pose, at)) || null;
   };
-  const pickFloor = (clientX: number, clientY: number) => {
-    [clientX, clientY] = unlean(local(clientX, clientY));
-    const a = anim.current;
-    const amp = L.mobile ? 4 : 10;
-    const offX = -a.smoothed[0] * amp;
-    const offY = -a.smoothed[1] * amp * 0.55;
-    const x = ((clientX - offX - L.X0) / L.F) * el.width;
-    const y = ((clientY - offY - L.Y0) / L.F) * el.height;
-    if (!insidePolygon(el.outline, x, y)) return null;
-    return floorAt(faces, x, y, floorCount);
-  };
-  const busy = () => zooming || turning || anim.current.intro.active;
-
+  const busy = () => zooming || turning || opening();
   /** Is this stage point on one of the other towers in view? */
-  const onOtherTower = (sx: number, sy: number) => {
-    const [x, y] = unlean([sx, sy]);
-    const pan = panOf(viewIndex);
-    return towers.some((t) => {
-      if (t.id === tower.id) return false;
-      const dx = ((manifest?.towers[t.id]?.offset ?? 0) - pan) * L.F;
-      const b = boundsOf[t.id];
-      const x0 = L.X0 + (b.x0 / el.width) * L.F + dx;
-      const x1 = L.X0 + (b.x1 / el.width) * L.F + dx;
-      const y0 = L.Y0 + (b.top / el.height) * L.F;
-      return x >= x0 && x <= x1 && y >= y0 && y <= L.Y0 + 0.9 * L.F;
-    });
+  const onOtherTower = (at: Point) => {
+    const pose = anim.current.pose;
+    return Boolean(estate && pose) && towers.some((t) => t.id !== tower.id && pick(estate!, t.id, pose!, at) !== null);
   };
   const [overBack, setOverBack] = useState(false);
-  const clipId = `hero-tower-${useId().replace(/:/g, '')}`;
 
   const onPointerMove = (e: RPointerEvent) => {
-    const [px, py] = local(e.clientX, e.clientY);
-    anim.current.pointer = [(px / L.vw) * 2 - 1, (py / L.vh) * 2 - 1];
-    if (e.pointerType !== 'mouse' || busy()) return;
-    const f = pickFloor(e.clientX, e.clientY);
+    const at = local(e.clientX, e.clientY);
+    if (e.pointerType !== 'mouse') return;
+    anim.current.pointer = [(at[0] / L.vw) * 2 - 1, (at[1] / L.vh) * 2 - 1];
+    if (busy()) return;
+    const f = pickFloor(at);
     if (f !== hovered) onHover(f);
-    const back = f === null && onOtherTower(px, py);
+    const back = f === null && onOtherTower(at);
     if (back !== overBack) setOverBack(back);
   };
   const onClick = (e: RMouseEvent) => {
     if (busy()) return;
+    const at = local(e.clientX, e.clientY);
     const touch = (e.nativeEvent as PointerEvent).pointerType === 'touch' || L.mobile;
     // With a mouse, open the floor that is lit and named on screen: picking afresh from the
-    // click point, under the lean-in and parallax, can land on the floor next to it.
-    const f = !touch && hovered !== null ? hovered : pickFloor(e.clientX, e.clientY);
+    // click point, while the view still leans in, can land on the floor next to it.
+    const f = !touch && hovered !== null ? hovered : pickFloor(at);
     if (f === null) {
       onHover(null);
       lastTap.current = null;
-      const [px, py] = local(e.clientX, e.clientY);
-      if (onOtherTower(px, py)) onTowerClick?.();
+      if (onOtherTower(at)) onTowerClick?.();
       else onEmptyClick?.();
       return;
     }
@@ -546,7 +537,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   };
 
   // ---------- render ----------
-  if (!manifest && error) {
+  if (error && !ready) {
     return (
       <div ref={rootRef} className="absolute inset-0 grid place-items-center bg-ink-900">
         <div className="text-center">
@@ -558,66 +549,19 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       </div>
     );
   }
-  if (!manifest) {
-    return (
-      <div ref={rootRef} className="absolute inset-0 grid place-items-center bg-ink-900">
-        <div className="text-center">
-          <div className="mx-auto h-px w-40 overflow-hidden bg-white/10">
-            <div className="h-full w-1/3 animate-[loading_1.2s_ease-in-out_infinite] bg-brass-400" />
-          </div>
-          <p className="eyebrow mt-4">{project.branding.wordmark}</p>
-        </div>
-      </div>
-    );
-  }
 
-  const url = (f: string) => `${el.assets}/${f}`;
-  const night = time === 'night';
-  const day = time === 'day';
-  const frameStyle = rectStyle({ file: '', x: 0, y: 0, w: 1, h: 1 }, L);
-  const bands = hovered !== null ? floorBands(hovered) : [];
-  {
-    // The loop leans in on the hovered floor's centre.
-    const pts = bands.flat();
-    hoverAt.current = pts.length
-      ? toScreen([(Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2, pts.reduce((m, p) => m + p[1], 0) / pts.length])
-      : null;
-  }
-
-  // A tower with fewer floors than its photo: cut the photo above its roof and add a parapet.
-  const levelLine = (f: PreparedFace, level: number) => floorQuad(f, level).slice(0, 2);
-  const towerShape = (t: Tower) => {
-    const tf = facesOf[t.id];
-    const b = manifest.towers[t.id].building;
-    const count = t.floors.length;
-    const photoTop = tf[0].levels[0];
-    const roofLevel = count < photoTop ? count + 0.32 : null;
-    let clip: string | undefined;
-    if (roofLevel !== null) {
-      const pct = ([x, y]: Point) =>
-        `${(((x / el.width - b.x) / b.w) * 100).toFixed(3)}% ${(((y / el.width - b.y) / b.h) * 100).toFixed(3)}%`;
-      const pts = tf.filter((f) => !f.follows).sort((p, q) => p.quad[0][0] - q.quad[0][0]).flatMap((f) => levelLine(f, roofLevel));
-      const first = pct(pts[0]).split(' ')[1];
-      const last = pct(pts[pts.length - 1]).split(' ')[1];
-      clip = `polygon(0% 100%, 0% ${first}, ${pts.map(pct).join(', ')}, 100% ${last}, 100% 100%)`;
-    }
-    return { faces: tf, count, roofLevel, clip };
-  };
   const summary = hovered !== null ? floorSummary(project, tower.id, hovered) : null;
 
-  // Card anchor: right end of the floor band, on screen.
+  // Card anchor: right end of the floor, on screen.
   let card: { x: number; y: number; lx: number; ly: number } | null = null;
-  if (bands.length && !L.mobile) {
-    const pts = bands.flat().map(toScreen);
-    const right = pts.reduce((m, p) => (p[0] > m[0] ? p : m));
-    const near = (400 / el.width) * L.F;
-    const ys = pts.filter((p) => p[0] > right[0] - near).map((p) => p[1]);
-    const lx = right[0];
-    const ly = (Math.min(...ys) + Math.max(...ys)) / 2;
+  if (ready && estate && hovered !== null && !L.mobile && estate.towers[tower.id].floors >= hovered) {
+    const rest = restPose(L, pans[viewIndex]);
+    const own = estate.towers[tower.id];
+    const [lx, ly] = see(estate, rest, floorEnd(estate, own, hovered));
     card = { lx, ly, x: lx + Math.max(56, L.F * 0.05), y: ly };
     // Keep clear of the tower arrow (right edge, mid-height): step above or below it. Worked out
     // on screen, with the lean-in applied, then taken back into the leaning layer.
-    const O = hoverAt.current ?? [lx, ly];
+    const O = see(estate, rest, floorCentre(estate, own, hovered));
     const k = HOVER_ZOOM;
     const halfH = 48;
     const cardRight = O[0] + k * (card.x - O[0]) + 320;
@@ -630,184 +574,102 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     }
   }
 
+  const moves = 'absolute inset-0 origin-top-left will-change-transform';
+  /** One layer of the scenery at each time of day, the one on show faded in over the others. */
+  const pictures = (name: string, style: CSSProperties) =>
+    TIMES.map((t) => (
+      <img
+        key={t}
+        src={`${assets}/${name}-${t}.webp`}
+        alt=""
+        draggable={false}
+        loading={t === shown ? 'eager' : 'lazy'}
+        style={{ ...style, opacity: t === shown ? 1 : 0, transition: 'opacity 1.2s ease' }}
+      />
+    ));
+
   return (
     <div
       ref={rootRef}
+      role="img"
+      aria-label={`${project.name}: ${tower.name}, ${tower.floors.length} floors`}
       className="absolute inset-0 overflow-hidden bg-ink-900 select-none"
       style={{ cursor: (hovered !== null || overBack) && !zooming && !turning ? 'pointer' : 'default' }}
       onPointerMove={onPointerMove}
-      onPointerLeave={(e) => e.pointerType === 'mouse' && !zooming && onHover(null)}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        anim.current.pointer = [0, 0];
+        if (!zooming) onHover(null);
+      }}
       onClick={onClick}
     >
-      {/* ---- Sky ---- */}
-      <div ref={(n) => void (layerRefs.current.sky = n)} className="absolute inset-0 origin-top-left" style={{ isolation: 'isolate' }}>
-        <div className="absolute inset-0" style={{ background: 'linear-gradient(#21498f, #3c66ad)' }} />
-        <div className="absolute inset-0" style={fade(night, { background: 'linear-gradient(#03081a, #0a1533 55%, #1a2550)' })} />
-        <div
-          className="absolute inset-0"
-          style={{
-            // A smaller frame (phones) leaves sky to fill above it.
-            ...(L.Y0 > 0 && { transform: `scale(${((L.Y0 + L.F) / L.F).toFixed(4)})`, transformOrigin: `50% ${L.Y0 + L.F}px` }),
-          }}
-        >
-          {/* Sky tiles, panned by the camera; every other one mirrored so they join seamlessly. */}
-          <div ref={skyRef} className="absolute inset-0">
-            <div style={rectStyle(manifest.sky, L)}>
-              <img src={url(manifest.sky.file)} alt="" draggable={false} className="size-full" style={{ filter: GRADE[time].sky, transition: 'filter 1.2s ease' }} />
-              {manifest.sky.dayFile && <img src={url(manifest.sky.dayFile)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(day)} />}
+      {ready && data && (
+        <>
+          <div ref={skyRef} className={moves}>
+            {/* A smaller frame (phones) leaves sky to fill above it. */}
+            <div
+              className="absolute inset-0"
+              style={L.Y0 > 0 ? { transform: `scale(${((L.Y0 + L.F) / L.F).toFixed(4)})`, transformOrigin: `50% ${L.Y0 + L.F}px` } : undefined}
+            >
+              {pictures('sky', rectStyle(data.manifest.sky, L))}
             </div>
           </div>
-          {/* Night: deep blue sky, clouds still visible, warm city glow on the horizon. */}
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'color', background: 'linear-gradient(rgba(22,36,104,.92), rgba(36,56,136,.88) 55%, rgba(70,64,132,.84) 80%, rgba(120,80,110,.8))' })} />
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'multiply', background: 'linear-gradient(rgba(70,84,140,.9), rgba(110,110,160,.75) 70%, rgba(150,120,140,.6))' })} />
-          <div className="absolute inset-0" style={fade(night, { mixBlendMode: 'screen', background: 'radial-gradient(75% 30% at 50% 92%, rgba(255,150,90,.32), rgba(200,100,140,.12) 50%, transparent 75%)' })} />
-        </div>
-      </div>
-
-      {/* ---- Towers ---- */}
-      <div ref={(n) => void (layerRefs.current.building = n)} className="absolute inset-0 origin-top-left" style={{ isolation: 'isolate' }}>
-        {towers.map((t) => {
-          const layers = manifest.towers[t.id];
-          if (!layers) return null;
-          const shape = towerShape(t);
-          const b = layers.building;
-          const mask = masked(url(b.file));
-          return (
-            <div key={t.id} ref={(n) => void (instRefs.current[t.id] = n)} className="absolute inset-0 origin-top-left">
-              <div style={{ ...rectStyle(b, L), clipPath: shape.clip }}>
-                <img src={url(b.file)} alt={`${project.name} ${t.name}`} draggable={false} className="size-full" style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }} />
-                {b.dayFile && <img src={url(b.dayFile)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(day)} />}
-                {shape.roofLevel !== null && (
-                  <svg
-                    viewBox={`${b.x * el.width} ${b.y * el.width} ${b.w * el.width} ${b.h * el.width}`}
-                    preserveAspectRatio="none"
-                    className="absolute inset-0 size-full"
-                    style={{ filter: GRADE[time].building, transition: 'filter 1.2s ease' }}
-                  >
-                    {shape.faces.map((f, i) => {
-                      const base = levelLine(f, shape.count + 0.02);
-                      const top = levelLine(f, shape.roofLevel!);
-                      const shadow = levelLine(f, shape.count - 0.06);
-                      const lip = levelLine(f, shape.roofLevel! - 0.05);
-                      return (
-                        <g key={i}>
-                          <polygon points={polygonPoints([shadow[0], shadow[1], base[1], base[0]])} fill="rgba(30,32,38,.55)" />
-                          <polygon points={polygonPoints([top[0], top[1], base[1], base[0]])} fill="#e4dccf" />
-                          <polygon points={polygonPoints([top[0], top[1], lip[1], lip[0]])} fill="#f3ede3" />
-                        </g>
-                      );
-                    })}
-                  </svg>
-                )}
-                {/* Night: the facade falls into blue shadow, the lit windows glow. */}
-                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'multiply', background: 'linear-gradient(to top, rgba(40,30,60,.35), transparent 45%)' })} />
-                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'multiply', background: '#6577b8' })} />
-                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'screen', background: 'linear-gradient(rgba(60,90,190,.18), transparent 55%)' })} />
-                <img src={url(layers.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...mask, mixBlendMode: 'screen', transitionDelay: night ? '0.5s' : '0s' })} />
-                <img src={url(layers.windows.file)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(night, { ...mask, mixBlendMode: 'screen', filter: 'blur(10px) brightness(1.3)', transitionDelay: night ? '0.7s' : '0s' })} />
-                <div className="absolute inset-0" style={fade(night, { ...mask, mixBlendMode: 'screen', background: 'linear-gradient(to top, rgba(255,190,120,.24), transparent 26%)' })} />
-              </div>
-            </div>
-          );
-        })}
-
-        {/* Floor highlight (under the trees, inside the tower's outline) and focus dimming for the fly-in. */}
-        <svg viewBox={`0 0 ${el.width} ${el.height}`} style={{
-            ...frameStyle,
-            zIndex: 5000,
-            pointerEvents: 'none',
-            willChange: 'transform',
-            overflow: 'visible',
-          }}
-        >
-          <defs>
-            <clipPath id={clipId}>
-              <polygon points={polygonPoints(el.outline)} />
-            </clipPath>
-          </defs>
-          <g ref={dimRef} style={{ opacity: 0 }}>
-            <path
-              fillRule="evenodd"
-              fill="#060a14"
-              d={`M-6000,-6000H12000V12000H-6000Z ${bands.map((b) => `M${polygonPoints(b).replace(/ /g, 'L')}Z`).join(' ')}`}
-            />
-          </g>
-          <g clipPath={`url(#${clipId})`}>
-            {bands.map((b, i) => (
-              <g key={i} style={{ mixBlendMode: 'screen' }}>
-                <polygon points={polygonPoints(b)} fill={night ? 'rgba(255,214,160,.32)' : 'rgba(255,236,200,.36)'} />
-                {/* Glow from stacked strokes: an SVG blur filter here stalls the page on fast hover. */}
-                <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={9} strokeLinejoin="round" opacity={0.14} />
-                <polygon points={polygonPoints(b)} fill="none" stroke="#f0cf96" strokeWidth={5} strokeLinejoin="round" opacity={0.26} />
-                <polygon points={polygonPoints(b)} fill="none" stroke="#f6dcae" strokeWidth={1.6} strokeLinejoin="round" />
-              </g>
-            ))}
-          </g>
-        </svg>
-      </div>
-
-      {/* ---- Foreground ---- */}
-      <div ref={(n) => void (layerRefs.current.fg = n)} className="absolute inset-0 origin-top-left" style={{ isolation: 'isolate' }}>
-        {(() => {
-          const set = manifest.fg;
-          const r = set.layer;
-          // Fade the far ends of the widened strip.
-          const mask = 'linear-gradient(to right, transparent, black 8%, black 92%, transparent)';
-          return (
-            <div ref={fgSetRef} className="absolute inset-0">
-              <div style={{ ...rectStyle(r, L), maskImage: mask, WebkitMaskImage: mask }}>
-                <img src={url(r.file)} alt="" draggable={false} className="size-full" style={{ filter: GRADE[time].fg, transition: 'filter 1.2s ease' }} />
-                {r.dayFile && <img src={url(r.dayFile)} alt="" draggable={false} className="absolute inset-0 size-full" style={fade(day)} />}
-                {/* Night: the clubhouse and lamps keep their own light. */}
-                <img
-                  src={url(set.lights.file)}
-                  alt=""
-                  draggable={false}
-                  className="absolute inset-0 size-full"
-                  // Masked to the foreground: the lights are on black, and outside the trees there is nothing to screen them onto.
-                  style={fade(night, { ...masked(url(r.file)), mixBlendMode: 'screen', transitionDelay: night ? '0.6s' : '0s' })}
-                />
-                {manifest.lamps.map(([x, y], i) => (
-                  <div
-                    key={i}
-                    className="pointer-events-none absolute -translate-1/2 rounded-full"
-                    style={fade(night, {
-                      left: `${((x - r.x) / r.w) * 100}%`,
-                      top: `${((y - r.y) / r.h) * 100}%`,
-                      width: L.F * 0.045,
-                      height: L.F * 0.045,
-                      mixBlendMode: 'screen',
-                      background: 'radial-gradient(circle, rgba(255,214,150,.95) 0%, rgba(255,180,100,.35) 18%, rgba(255,160,90,.08) 45%, transparent 70%)',
-                      transitionDelay: night ? '0.9s' : '0s',
-                    })}
-                  />
-                ))}
-              </div>
-            </div>
-          );
-        })()}
-      </div>
-
-      {/* Floor card: always on top, never behind a tower or the trees. */}
-      <div ref={overlayRef} className="pointer-events-none absolute inset-0 origin-top-left">
-        {card && summary && !zooming && <FloorCard summary={summary} anchor={[card.lx + 8, card.ly]} at={[card.x, card.y]} />}
-      </div>
-
-      {/* Phones: ground fades into the page below the photo (fixed, so the camera move can't open a gap). */}
-      {L.Y0 + L.F < L.vh && (
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0"
-          style={{ top: L.Y0 + L.F - 70, background: 'linear-gradient(to bottom, transparent, #0a0f1c 60px)' }}
-        />
+          <div ref={shadeRef} className="pointer-events-none absolute inset-0 bg-[#060a14] opacity-0" />
+        </>
       )}
 
-      {/* ---- Atmosphere: vignette and film grain ---- */}
-      <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 55% 45%, transparent 55%, rgba(5,8,18,.5))' }} />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/4" style={{ background: 'linear-gradient(to top, rgba(7,11,21,.5), transparent)' }} />
-      <div className="grain pointer-events-none absolute inset-0 opacity-[0.06] mix-blend-overlay" />
-      <div ref={coverRef} className="pointer-events-none absolute inset-0 bg-ink-900" style={{ opacity: 1 }} />
+      {/* The towers. Without WebGL, the renders as they are. */}
+      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 size-full" style={{ display: flat ? 'none' : undefined }} />
+      {flat && ready && estate && (
+        <div ref={flatRef} className={moves}>
+          {Object.entries(estate.towers).map(([id, t]) => {
+            const [x0, y0, x1, y1] = t.crop.map((v) => v / estate.camera.frame);
+            return <img key={id} src={`${assets}/${id}-${shown}-s.webp`} alt="" draggable={false} style={rectStyle({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, L)} />;
+          })}
+        </div>
+      )}
+
+      {ready && data && (
+        <>
+          <div ref={fgRef} className={`${moves} pointer-events-none`}>
+            {pictures('fg', {
+              ...rectStyle(data.manifest.fg, L, FG_K),
+              // Fade the far ends of the widened strip.
+              maskImage: 'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+            })}
+          </div>
+
+          {/* Floor card: always on top, never behind a tower or the trees. */}
+          <div ref={overlayRef} className="pointer-events-none absolute inset-0 origin-top-left">
+            {card && summary && !zooming && <FloorCard summary={summary} anchor={[card.lx + 8, card.ly]} at={[card.x, card.y]} />}
+          </div>
+
+          {/* Phones: ground fades into the page below the picture (fixed, so the camera move can't open a gap). */}
+          {L.Y0 + L.F < L.vh && (
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0"
+              style={{ top: L.Y0 + L.F - 70, background: 'linear-gradient(to bottom, transparent, #0a0f1c 60px)' }}
+            />
+          )}
+
+          {/* Atmosphere: vignette and film grain. */}
+          <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 55% 45%, transparent 55%, rgba(5,8,18,.5))' }} />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/4" style={{ background: 'linear-gradient(to top, rgba(7,11,21,.5), transparent)' }} />
+          <div className="grain pointer-events-none absolute inset-0 opacity-[0.06] mix-blend-overlay" />
+        </>
+      )}
+      <div ref={coverRef} className="pointer-events-none absolute inset-0 bg-ink-900" />
+
+      {!ready && (
+        <div className="absolute inset-0 grid place-items-center">
+          <div className="text-center">
+            <div className="mx-auto h-px w-40 overflow-hidden bg-white/10">
+              <div className="h-full w-1/3 animate-[loading_1.2s_ease-in-out_infinite] bg-brass-400" />
+            </div>
+            <p className="eyebrow mt-4">{project.branding.wordmark}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 });
-
-export type { HeroManifest };

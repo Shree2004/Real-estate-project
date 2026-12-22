@@ -103,6 +103,27 @@ function homesOn(project: Project, tower: Tower, n: number): Home[] {
   });
 }
 
+/** True once the page's first drawing is on screen: frames are coming at their usual pace again. */
+function useDrawn(ready: boolean) {
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    if (!ready || drawn) return;
+    const start = performance.now();
+    let last = start;
+    let steady = 0;
+    let id = 0;
+    const frame = (now: number) => {
+      steady = now - last < 34 ? steady + 1 : 0;
+      last = now;
+      if (steady >= 5 || now - start > 900) setDrawn(true);
+      else id = requestAnimationFrame(frame);
+    };
+    id = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(id);
+  }, [ready, drawn]);
+  return drawn;
+}
+
 /** S2 — one floor of a tower as a rendered plan, with its homes beside it. */
 export function FloorPage() {
   const project = useProject();
@@ -231,17 +252,16 @@ export function FloorPage() {
     cardPos = toLeft ? { right: fit.w - px + 34, top } : { left: px + 34, top };
   }
 
+  const drawn = useDrawn(fit.w > 0);
+
   if (!valid) return <Navigate to={backTo} replace />;
 
   // Arrives as the tower's zoom ends: the plate lies tilted like seen from the street, then turns flat.
-  const tilt = {
-    opacity: 0,
-    rotateX: 50,
-    scale: 0.86,
-    y: 60,
-    filter: 'blur(6px)',
-  };
-  const flat = { opacity: 1, rotateX: 0, scale: 1, y: 0, filter: 'blur(0px)' };
+  // It is drawn before it moves (all but clear, so the browser does draw it): the first drawing
+  // takes a moment, and would hold up the first frames of the turn.
+  const tilt = { opacity: 0.01, rotateX: 50, scale: 0.86, y: 60 };
+  const away = { ...tilt, opacity: 0 };
+  const flat = { opacity: 1, rotateX: 0, scale: 1, y: 0 };
   const slide = {
     enter: (d: number) => ({ opacity: 0, y: d * -40, scale: d ? 1 : 0.97 }),
     center: { opacity: 1, y: 0, scale: 1 },
@@ -258,7 +278,7 @@ export function FloorPage() {
         transformOrigin: '50% 80%',
       }}
       initial={reduced ? { opacity: 0 } : tilt}
-      animate={leaving ? (reduced ? { opacity: 0 } : tilt) : flat}
+      animate={leaving ? (reduced ? { opacity: 0 } : away) : drawn ? flat : reduced ? { opacity: 0 } : tilt}
       transition={leaving ? { duration: 0.6, ease: [0.55, 0, 0.75, 0.2] } : { duration: 1.3, delay: 0.1, ease: [0.25, 0.75, 0.3, 1] }}
       onAnimationComplete={() => leaving && finishLeaving()}
     >
@@ -329,7 +349,7 @@ export function FloorPage() {
         {backdrop}
         <motion.div
           className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2"
-          initial={{ opacity: 0 }}
+          initial={{ opacity: 0.01 }}
           animate={{ opacity: leaving ? 0 : 1 }}
           transition={{ duration: 0.5, delay: leaving ? 0 : 0.3 }}
         >
@@ -364,7 +384,7 @@ export function FloorPage() {
           background: 'linear-gradient(160deg, #111b30, #0a1120 70%)',
           boxShadow: '0 40px 120px -40px rgba(0,0,0,.8)',
         }}
-        initial={{ opacity: 0 }}
+        initial={{ opacity: 0.01 }}
         animate={{ opacity: leaving ? 0 : 1 }}
         transition={{
           duration: leaving ? 0.5 : 0.6,
@@ -374,7 +394,7 @@ export function FloorPage() {
         {/* Left: the homes. */}
         <motion.aside className="relative shrink-0 overflow-hidden border-r border-white/[0.07]" initial={false} animate={{ width: collapsed ? 0 : 304 }} transition={{ duration: 0.45, ease: EASE }}>
           {summary && (
-            <motion.div initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: 0.3, ease: EASE }} className="h-full">
+            <motion.div initial={{ opacity: 0.01, x: -16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: 0.3, ease: EASE }} className="h-full">
               <Sidebar
                 project={project}
                 tower={tower}

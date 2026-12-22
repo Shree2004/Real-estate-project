@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { floorSummary, formatArea, formatINR, type Project, type Tower, type UnitStatus } from '@re/shared';
 import { useViewer } from '../../store/viewer';
@@ -48,7 +48,7 @@ function Availability({ s }: { s: Summary }) {
         s.available ? 'bg-status-available/15 text-status-available' : 'bg-white/10 text-white/60'
       }`}
     >
-      {s.available ? `${s.available} of ${s.total} available` : 'Sold out'}
+      {s.available ? `${s.available} of ${s.total} available` : s.units.some((u) => u.status === 'hold') ? 'None available' : 'Sold out'}
     </span>
   );
 }
@@ -85,8 +85,7 @@ function FloorNumber({ n, className }: { n: number; className: string }) {
 export function FloorDetails({ project, tower, onOpen }: { project: Project; tower: Tower; onOpen: (n: number) => void }) {
   const floor = useShownFloor(tower.id);
   const s = floor !== null ? floorSummary(project, tower.id, floor) : null;
-  const towerUnits = project.units.filter((u) => u.towerId === tower.id);
-  const open = towerUnits.filter((u) => u.status === 'available');
+  const open = useMemo(() => project.units.filter((u) => u.towerId === tower.id && u.status === 'available'), [project, tower.id]);
   const from = open.length ? formatINR(Math.min(...open.map((u) => u.price))) : null;
 
   return (

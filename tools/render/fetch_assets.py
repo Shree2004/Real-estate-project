@@ -25,6 +25,10 @@ TEXTURES = [
     "hessian_230",
     "white_plaster_02",
     "square_tiled_wall",
+    "curly_teddy_natural",
+    "velour_velvet",
+    "cotton_jersey",
+    "marble_01",
 ]
 TEX_MAPS = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}
 
@@ -39,10 +43,25 @@ MODELS = [
     "wicker_basket_01",
     "planter_pot_clay",
     "brass_vase_01",
+    "brass_vase_03",
+    "ceramic_vase_03",
+    "ceramic_vase_04",
+    "ceiling_fan",
+    "standing_picture_frame_01",
+    "standing_picture_frame_02",
+    "wooden_bowl_01",
+    "wooden_bowl_02",
+    "food_apple_01",
+    "food_lime_01",
+    "anthurium_botany_01",
 ]
 
 # The garden seen from the low floors, and the sky (lighting every room, and seen from floor 6 up).
-HDRIS = [("pretoria_gardens", "4k"), ("kloofendal_48d_partly_cloudy_puresky", "4k")]
+# The sunset lights the towers (tower.py).
+HDRIS = [("pretoria_gardens", "4k"), ("kloofendal_48d_partly_cloudy_puresky", "4k"), ("qwantani_sunset_puresky", "4k")]
+
+# Full-size sky pictures: the backdrop of the front page by day and at sunset (bake_hero.py).
+SKIES = ["kloofendal_48d_partly_cloudy_puresky", "kloppenheim_06_puresky"]
 
 
 def get(url, path):
@@ -94,6 +113,11 @@ def main():
         if get(f["url"], p):
             total += os.path.getsize(p)
         print("hdri", h)
+    for h in SKIES:
+        p = os.path.join(OUT, "hdri", f"{h}.jpg")
+        if get(files(h)["tonemapped"]["url"], p):
+            total += os.path.getsize(p)
+        print("sky", h)
     print(f"downloaded {total / 1e6:.1f} MB")
 
 

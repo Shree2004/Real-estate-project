@@ -5,11 +5,13 @@ with daylight and its own lamps, and renders each room's doorway view as a parti
 panorama: the span the walkthrough lets you turn through, centred on the way into the room.
 The view through clear glass is left transparent: the walk-through fills it by floor (sky.py).
 
+The furnishing (bed linen, cushions, curtains, ceilings, pictures) is done by dress.py.
+
 Each room also gets a small all-round render from the same spot (<slug>.all.png), which the
 walk between rooms lays over the 3D home where the main render doesn't reach.
 
     blender -b --factory-startup --python tools/render/scene.py -- 3bhk [slug ...]
-        [--samples 64] [--ppd 12] [--keep 1] [--fill 0] [--save scene.blend]
+        [--samples 48] [--ppd 16] [--keep 1] [--fill 0] [--save scene.blend]
 
 Renders go to tools/render/cache/out/<type>/<slug>.png and <slug>.all.png.
 """
@@ -19,9 +21,10 @@ import math
 import os
 import struct
 import sys
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dress  # noqa: E402
 import outside  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,7 +38,7 @@ EYE = 5.0 * FT
 argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 # Defaults are the final quality; --lat must match RENDER_LAT in apps/web/src/features/unit/walk.ts.
 # --keep 1 skips rooms already rendered at this size (to carry on after an interruption).
-opts = {"samples": 64, "ppd": 12.0, "save": None, "lat": 48.0, "keep": "0", "fill": "1", "fillppd": 4.0, "fillsamples": 24}
+opts = {"samples": 48, "ppd": 16.0, "save": None, "lat": 48.0, "keep": "0", "fill": "1", "fillppd": 4.0, "fillsamples": 24}
 rest = []
 i = 0
 while i < len(argv):
@@ -178,7 +181,7 @@ class M:
 
     def bevel(self, radius):
         b = self.node("ShaderNodeBevel", (320, -500))
-        b.samples = 6
+        b.samples = 4
         b.inputs["Radius"].default_value = radius
         if self.normal is not None:
             self.link(self.normal, b.inputs["Normal"])
@@ -296,7 +299,7 @@ def tiles(name, w, h, color, grout, rough, jitter=0.06, gap=0.01, noise=0.0, bev
 def fluted(name, base, pitch=0.11, depth=0.6):
     """Walnut (or a colour) with vertical flutes `pitch` feet apart (u runs along the wall)."""
     if base is None:
-        m = textured(name, "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.2, nstr=0.3, sat=0.78, value=0.47)
+        m = textured(name, "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.2, nstr=0.3, sat=0.9, value=0.53)
     else:
         m = textured(name, "walnut_veneer", 3.0, tint=base, rough_mul=0.8, nstr=0.4)
     sep = m.node("ShaderNodeSeparateXYZ", (-700, -600))
@@ -362,23 +365,55 @@ def glass(name, color="#f4f8f8", rough=0.0, tint=None, shadow=1.0):
     return m
 
 
+def rug(name, base, line, depth):
+    """Dense woven pile with a soft fleck, and two fine border lines running round it."""
+    m = M(name)
+    vec = m.scaled_uv(1.1)
+    g = m.image(tex("curly_teddy_natural", "diff"), vec)
+    hsv = m.node("ShaderNodeSeparateColor", (-150, 200))
+    hsv.mode = "HSV"
+    m.link(g, hsv.inputs[0])
+    grain = m.math("MULTIPLY_ADD", hsv.outputs[2], 0.7, loc=(0, 250))
+    m.nt.nodes[-1].inputs[2].default_value = 0.5
+    # How near the edge, whatever the rug's size: 0 at the rim, 0.5 in the middle.
+    sep = m.node("ShaderNodeSeparateXYZ", (-700, 500))
+    m.link(m.node("ShaderNodeTexCoord", (-900, 500)).outputs["Generated"], sep.inputs[0])
+    near = [m.math("SUBTRACT", 0.5, m.math("ABSOLUTE", m.math("SUBTRACT", sep.outputs[k], 0.5, loc=(-550, 500 - 90 * k)), loc=(-450, 500 - 90 * k)), loc=(-350, 500 - 90 * k)) for k in (0, 1)]
+    edge = m.math("MINIMUM", *near, loc=(-250, 500))
+    band = None
+    for at, half in ((0.055, 0.007), (0.085, 0.0025)):
+        b = m.math("LESS_THAN", m.math("ABSOLUTE", m.math("SUBTRACT", edge, at, loc=(-150, 500)), loc=(-100, 500)), half, loc=(-50, 500))
+        band = b if band is None else m.math("MAXIMUM", band, b, loc=(0, 500))
+    nz = m.node("ShaderNodeTexNoise", (-500, 300))
+    nz.inputs["Scale"].default_value = 2.2
+    nz.inputs["Detail"].default_value = 6
+    m.link(m.uv, nz.inputs["Vector"])
+    worn = m.math("MULTIPLY_ADD", nz.outputs[0], 0.35, loc=(0, 380))
+    m.nt.nodes[-1].inputs[2].default_value = 0.82
+    col = m.mix(srgb(base), srgb(line), m.math("MULTIPLY", band, 0.8, loc=(60, 500)), loc=(100, 400))
+    col = m.mix(col, m.math("MULTIPLY", grain, worn, loc=(80, 300)), 1.0, blend="MULTIPLY", loc=(250, 300))
+    m.set(color=col, rough=0.95, sheen=0.35)
+    m.normal_map(tex("curly_teddy_natural", "nor"), vec, 1.4 * depth)
+    return m
+
+
 def build_materials():
     W = {}
-    W["paint"] = painted("paint", "#f2ede5", 0.86)
+    W["paint"] = painted("paint", "#ece8e0", 0.82)
     W["ceiling"] = painted("ceiling", "#f7f4ef", 0.92, nstr=0.05)
     W["skirt"] = plain("skirt", "#c9c7c2", 0.3, bevel=0.003)
     W["floor"] = tiles("floor", 4.0, 2.0, "#dddad5", "#c6c1b8", 0.06, jitter=0.03, gap=0.004, noise=0.02, vein=0.08)
     W["antiSkid"] = tiles("antiSkid", 1.0, 1.0, "#c9c2b6", "#a8a196", 0.55, jitter=0.05, gap=0.012, noise=0.15)
-    W["walnut"] = textured("walnut", "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.18, nstr=0.35, bevel=0.004, sat=0.78, value=0.5)
+    W["walnut"] = textured("walnut", "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.18, nstr=0.35, bevel=0.004, sat=0.9, value=0.56)
     W["walnutDark"] = textured("walnutDark", "walnut_veneer", 2.5, rough_mul=0.5, rough_add=0.2, nstr=0.35, bevel=0.004, sat=0.75, value=0.33)
     W["fluted"] = fluted("fluted", None)
     W["oak"] = textured("oak", "white_oak_veneer", 3.0, rough_mul=0.6, rough_add=0.15, nstr=0.3, bevel=0.004)
     W["cane"] = weave("cane", "#cfae78")
-    W["linen"] = fabric("linen", "#dccdb4")
+    W["linen"] = fabric("linen", "#dfd5c3")
     ls = fabric("linenShade", "#f1e6d2", bevel=0.0, sheen=0.2)
     ls.set(emit=srgb("#ffcf8a"), emit_k=1.2, sss=0.0)
     W["linenShade"] = ls
-    cur = fabric("curtain", "#e4d8c3", bevel=0.0, nstr=0.5)
+    cur = fabric("curtain", "#e6dfd1", bevel=0.0, nstr=0.5)
     cur.see_through_shadows(0.55)
     W["curtain"] = cur
     W["blind"] = fabric("blind", "#aaa79f", bevel=0.0)
@@ -395,12 +430,8 @@ def build_materials():
     pq.link(pq.scaled_uv(1.0), ch.inputs["Vector"])
     pq.set(color=ch.outputs["Color"], rough=0.9, sheen=0.4)
     pq.normal_map(tex("waffle_pique_cotton", "nor"), pq.scaled_uv(0.8), 0.6)
-    pq.bevel(0.04)
     W["patchwork"] = pq
     W["jute"] = textured("jute", "hessian_230", 0.8, rough_mul=0.0, rough_add=1.0, nstr=1.2)
-    rv = textured("rugVintage", "hessian_230", 0.8, tint=srgb("#9a5a44"), rough_mul=0.0, rough_add=1.0, nstr=1.0)
-    W["rugVintage"] = rv
-    W["rugNavy"] = textured("rugNavy", "hessian_230", 0.8, tint=srgb("#2a3552"), rough_mul=0.0, rough_add=1.0, nstr=1.0)
     sr = fluted("sageRib", srgb("#93a385"), pitch=0.09)
     W["sageRib"] = sr
     W["brass"] = plain("brass", "#c39a58", 0.28, 1.0, bevel=0.002)
@@ -416,7 +447,7 @@ def build_materials():
     W["quartz"] = tiles("quartz", 8.0, 8.0, "#e7ddcb", "#e7ddcb", 0.2, gap=0.0, vein=0.06, noise=0.01)
     W["zelligeGreen"] = tiles("zelligeGreen", 0.33, 0.33, "#4f7a5b", "#d9d4c8", 0.08, jitter=0.18, gap=0.025, noise=0.35)
     W["zelligeWhite"] = tiles("zelligeWhite", 0.33, 0.33, "#f3efe6", "#d9d4c8", 0.08, jitter=0.06, gap=0.025, noise=0.35)
-    W["stoneBeige"] = tiles("stoneBeige", 2.0, 4.0, "#dcd0bb", "#c9bda8", 0.28, jitter=0.04, gap=0.006, vein=0.08)
+    W["stoneBeige"] = tiles("stoneBeige", 2.0, 4.0, "#ddd4c4", "#c9bda8", 0.24, jitter=0.03, gap=0.006, vein=0.035)
     # Toilet walls: large beige tiles with a band of darker mosaic 3.5–4.5 ft up.
     bt = tiles("bandTile", 2.0, 1.0, "#e6dfd2", "#cfc6b6", 0.25, jitter=0.03, gap=0.006)
     W["bandTile"] = bt
@@ -463,6 +494,31 @@ def build_materials():
     W["paper"] = plain("paper", "#f6f3ec", 0.9)
     W["marigold"] = plain("marigold", "#ec8a16", 0.7)
     W["globe"] = plain("globe", "#3f6d98", 0.45)
+    # The same cloths for shapes that are properly rounded already (dress.py).
+    for k, c, ph, tile in (
+        ("linen", "#dfd5c3", "rough_linen", 1.0),
+        ("bedding", "#f1eee8", "cotton_jersey", 1.0),
+        ("cushionWhite", "#f3f0ea", "cotton_jersey", 1.0),
+        ("upholstery", "#cfc1a9", "wool_boucle", 0.9),
+        ("olive", "#6b7053", "rough_linen", 0.9),
+        ("indigo", "#34425f", "rough_linen", 0.9),
+        ("sage", "#9aa68c", "rough_linen", 0.9),
+        ("mustard", "#b98e3f", "velour_velvet", 1.2),
+        ("rust", "#8f4e36", "velour_velvet", 1.2),
+        ("blue", "#4a6288", "rough_linen", 0.9),
+    ):
+        W["soft:" + k] = fabric("soft:" + k, c, ph=ph, tile=tile, nstr=0.7, bevel=0.0, sheen=0.25)
+    W["rugCream"] = rug("rugCream", "#d6cab4", "#a48d6a", 0.55)
+    W["rugVintage"] = rug("rugVintage", "#8a6656", "#cdbb9f", 0.75)
+    W["rugNavy"] = rug("rugNavy", "#3a4560", "#c9bfa9", 0.75)
+    W["spotRing"] = plain("spotRing", "#f4f2ee", 0.4)
+    W["cove"] = glow("cove", "#ffe3bd", float(opts.get("cove", 95)))
+    W["matte"] = plain("matte", "#f6f3ec", 0.9)
+    for k, path in dress.pictures().items():
+        a = M("art:" + k)
+        a.set(color=a.image(path, a.uv), rough=0.55)
+        a.normal_map(tex("rough_linen", "nor"), a.scaled_uv(0.12), 0.25)
+        W["art:" + k] = a
     W["lamp"] = glow("lamp", "#fff0d6", 18.0)
     W["bulb"] = glow("bulb", "#ffd59a", 14.0)
     W["flame"] = glow("flame", "#ffb347", 8.0)
@@ -479,8 +535,9 @@ col_home = bpy.data.collections.new("home")
 scene.collection.children.link(col_home)
 
 # One object per part and material, so soft things can be rounded on their own.
+dresser = dress.Dresser(data, col_home, lambda k: MATS[k], lambda *a, **k: place_model(*a, **k), lambda *a: lamp(*a))
 by_tag = {}
-for p in data["parts"]:
+for p in dresser.filter(data["parts"]):
     by_tag.setdefault(f"{p['tag']}|{p['mat']}", []).append(p)
 
 # Cushions, mattresses, quilts and upholstery: real rounded edges, not just shading.
@@ -573,13 +630,21 @@ def light(kind, name, at, power, color, size=0.05, rot=None, spot=None):
     return ob
 
 
-warm = srgb("#ffe2bd")
+warm = srgb("#ffead2")
+DOWN = float(opts.get("down", 11))
+
+
+def lamp(kind, name, at, power):
+    """A downlight's beam (dress.py puts them in the false ceilings)."""
+    light(kind, name, at, power or DOWN, warm, size=0.035, spot=math.radians(105))
+
+
 # Recessed downlights: a soft spot under every light disc in the ceilings.
 for tag, pts in emit_points["lamp"]:
     if not tag.startswith("shell:"):
         continue
     for k, c in enumerate(clusters(pts, 0.25)):
-        light("SPOT", f"down_{tag}_{k}", c - Vector((0, 0, 0.03)), float(opts.get("down", 30)), warm, size=0.06, spot=math.radians(120))
+        light("SPOT", f"down_{tag}_{k}", c - Vector((0, 0, 0.03)), DOWN * 1.3, warm, size=0.05, spot=math.radians(120))
 # Pendants, lamps and lanterns: a small warm light in each bulb.
 for kind, power in (("bulb", 9.0), ("flame", 3.0)):
     for tag, pts in emit_points[kind]:
@@ -589,27 +654,41 @@ for kind, power in (("bulb", 9.0), ("flame", 3.0)):
 # ---------------------------------------------------------------- plants from Poly Haven
 
 
-def append_model(name):
-    path = os.path.join(PH, "models", name, f"{name}.blend")
-    with bpy.data.libraries.load(path, link=False) as (src, dst):
-        dst.objects = [n for n in src.objects]
-    obs = [o for o in dst.objects if o is not None and o.type == "MESH"]
-    return obs
+models = {}
 
 
-def place_model(name, centre, height=None, z=0.0, turn=0.0):
+def append_model(name, group=None):
+    """A model's meshes, read in once and copied (sharing their geometry) after that."""
+    folder = {"books": "decorative_book_set_01"}.get(name, name)
+    if folder not in models:
+        path = os.path.join(PH, "models", folder, f"{folder}.blend")
+        with bpy.data.libraries.load(path, link=False) as (src, dst):
+            dst.objects = [n for n in src.objects]
+        models[folder] = [o for o in dst.objects if o is not None and o.type == "MESH"]
+    return [o.copy() for o in models[folder]]
+
+
+def place_model(name, centre, height=None, z=0.0, turn=0.0, scale=1.0, pick=0, hang=None):
+    if name == "books":
+        return place_books(centre, z, turn, pick)
+    if name == "shelf_books":
+        return shelf_books(*centre, pick)
     obs = append_model(name)
     if not obs:
         return
     lo = Vector((1e9, 1e9, 1e9))
     hi = Vector((-1e9, -1e9, -1e9))
     for o in obs:
+        o.parent = None
+        base = Matrix.LocRotScale(o.location, o.rotation_euler, o.scale)
         for c in o.bound_box:
-            w = o.matrix_world @ Vector(c)
+            w = base @ Vector(c)
             lo = Vector(map(min, lo, w))
             hi = Vector(map(max, hi, w))
     # Poly Haven models are true to size; only shrink one that would not fit its spot.
-    s = 1.0 if height is None else min(1.0, height / max(hi.z - lo.z, 1e-3))
+    s = scale if height is None else min(1.0, height / max(hi.z - lo.z, 1e-3))
+    if hang is not None:
+        z = hang - (hi.z - lo.z) * s
     root = bpy.data.objects.new(f"{name}_root", None)
     col_home.objects.link(root)
     for o in obs:
@@ -619,6 +698,59 @@ def place_model(name, centre, height=None, z=0.0, turn=0.0):
     root.scale = (s, s, s)
     root.location = (centre[0], centre[1], z)
     root.rotation_euler = (0, 0, turn)
+
+
+def shelf_books(a, b, z, height, out, pick):
+    """A row of real books standing between a and b, their spines facing `out`."""
+    every = append_model("books")
+    small = [o for o in every if o.name.startswith("book_")]
+    L = math.dist(a, b)
+    u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+    s, k, used = 0.0, 0, []
+    while True:
+        o = small[(pick * 5 + k * 3) % len(small)]
+        k += 1
+        if o in used:
+            break
+        xs, ys, zs = zip(*o.bound_box)
+        thick, fit = max(xs) - min(xs), min(1.0, height / (max(zs) - min(zs)))
+        if s + thick > L:
+            break
+        used.append(o)
+        col_home.objects.link(o)
+        o.parent = None
+        # The spines of the set face -y.
+        x, y, w = Vector((*u, 0)), Vector((-out[0], -out[1], 0)), Vector((0, 0, 1))
+        if x.cross(y).z < 0:
+            x = -x
+        m = Matrix(((x[0], y[0], 0, a[0] + u[0] * (s + thick / 2)), (x[1], y[1], 0, a[1] + u[1] * (s + thick / 2)), (0, 0, 1, z), (0, 0, 0, 1)))
+        o.matrix_world = m @ Matrix.Scale(fit, 4) @ Matrix.Translation((-(max(xs) + min(xs)) / 2, -(max(ys) + min(ys)) / 2, -min(zs)))
+        s += thick * 1.03
+    for o in every:
+        if o not in used:
+            bpy.data.objects.remove(o)
+
+
+def place_books(centre, z, turn, pick):
+    """Two or three real books lying in a stack, the biggest at the bottom."""
+    every = append_model("books")
+    big = [o for o in every if o.name.startswith("catalogue_hardcover")]
+    small = [o for o in every if o.name.startswith("book_")]
+    first = (pick * 7) % len(small)
+    stack = [big[pick % len(big)], small[first], small[(first + 5) % len(small)]][: 3 if pick % 2 else 2]
+    for k, o in enumerate(stack):
+        xs, ys, zs = zip(*o.bound_box)
+        thick, deep, tall = max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)
+        col_home.objects.link(o)
+        o.parent = None
+        # Lay it down (its spine was upright), centre it, then turn it a little from the last.
+        lay = Matrix.Rotation(math.radians(90), 4, "Y") @ Matrix.Translation((-(max(xs) + min(xs)) / 2, -(max(ys) + min(ys)) / 2, -(max(zs) + min(zs)) / 2))
+        at = Matrix.Translation((centre[0], centre[1], z + thick / 2)) @ Matrix.Rotation(turn + (0, 0.22, -0.16)[k], 4, "Z")
+        o.matrix_world = at @ lay
+        z += thick + 0.0005
+    for o in every:
+        if o not in stack:
+            bpy.data.objects.remove(o)
 
 
 # A 1.35 m leafy plant in a terracotta pot, a 0.84 m one, and a small succulent.
@@ -631,12 +763,15 @@ for it in data["items"]:
         bpy.data.objects.remove(objects.pop(key))
     place_model(model, it["centre"], None, it["z"], turn=(it["i"] * 1.7) % 6.28)
 
+dresser.furnish()
+
 # ---------------------------------------------------------------- daylight and render settings
 
 outside.sky_light(scene)
 cy = outside.cycles(scene, SAMPLES)
-cy.max_bounces = 12
-cy.diffuse_bounces = 5
+cy.adaptive_threshold = float(opts.get("noise", 0.02))
+cy.max_bounces = 8
+cy.diffuse_bounces = 4
 cy.glossy_bounces = 4
 cy.transmission_bounces = 8
 cy.transparent_max_bounces = 8
@@ -648,6 +783,11 @@ scene.render.film_transparent = True
 cy.film_transparent_glass = True
 cy.film_transparent_roughness = 0.1
 outside.look(scene)
+# A photographer's exposure for the room; the views outside keep their own (sky.py).
+scene.view_settings.exposure = float(opts.get("exposure", 1.62))
+scene.view_settings.use_white_balance = True
+scene.view_settings.white_balance_temperature = float(opts.get("kelvin", 5600))
+scene.view_settings.white_balance_tint = 10
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGBA"
 scene.render.image_settings.color_depth = "8"
@@ -665,6 +805,114 @@ scene.camera = cam
 if opts["save"]:
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(opts["save"]))
 
+# ---------------------------------------------------------------- the sun through this room's windows
+
+
+def windows_of(room):
+    """The room's windows and balcony doors as (middle, along, out, width), the widest first."""
+    out = []
+    for o in data["openings"]:
+        if o["kind"] not in ("window", "slider"):
+            continue
+        a, b = o["a"], o["b"]
+        if not any(dress.seg_dist(a, p, q) < 0.06 and dress.seg_dist(b, p, q) < 0.06 for p, q in dress.edges(room["outline"])):
+            continue
+        L = math.dist(a, b)
+        u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        n = (-u[1], u[0])
+        m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        if dress.inside(room["outline"], (m[0] + n[0] * 0.1, m[1] + n[1] * 0.1)):
+            n = (-n[0], -n[1])
+        out.append((m, u, n, L, o["kind"]))
+    return sorted(out, key=lambda w: -w[3])
+
+
+def reach(room, m, d):
+    """How far a line from a window runs across the floor before it meets a wall."""
+    t = 0.1
+    while t < 12 and dress.inside(room["outline"], (m[0] + d[0] * t, m[1] + d[1] * t)):
+        t += 0.05
+    return t
+
+
+SUN = float(opts.get("sun", 5.0))
+sun = light("SUN", "sun", (0, 0, 20), SUN, srgb("#fff0d9"))
+sun.data.angle = math.radians(0.9)
+portals = []
+
+
+def daylight(room):
+    """
+    Turns the sun so it falls into the room through its widest window, slanting across it, and
+    marks every window as the way the sky gets in. Rooms with none are lit from the living room.
+    """
+    for o in portals:
+        bpy.data.objects.remove(o)
+    portals.clear()
+    mine = windows_of(room)
+    source = room
+    if not mine:
+        source = next(r for r in data["rooms"] if r["style"] == "living")
+    ws = windows_of(source)
+    m, u, n, L, kind = ws[0]
+    best = None
+    for side in (-1, 1):
+        a = math.radians(34) * side
+        d = (-(n[0] * math.cos(a) - n[1] * math.sin(a)), -(n[0] * math.sin(a) + n[1] * math.cos(a)))
+        r = reach(source, m, d)
+        if best is None or r > best[0]:
+            best = (r, d)
+    el = math.radians(27 if kind == "slider" else 34)
+    way = Vector((best[1][0] * math.cos(el), best[1][1] * math.cos(el), -math.sin(el)))
+    sun.rotation_euler = way.to_track_quat("-Z", "Y").to_euler()
+    for m, u, n, L, kind in ws:
+        ld = bpy.data.lights.new("portal", "AREA")
+        ld.shape = "RECTANGLE"
+        ld.size, ld.size_y = L, 2.2
+        ld.cycles.is_portal = True
+        ob = bpy.data.objects.new("portal", ld)
+        ob.location = (m[0] + n[0] * 0.12, m[1] + n[1] * 0.12, 1.35)
+        ob.rotation_euler = Vector((-n[0], -n[1], 0)).to_track_quat("-Z", "Z").to_euler()
+        col_home.objects.link(ob)
+        portals.append(ob)
+
+
+def near(room):
+    """The rooms whose lamps can matter to this one: next door, or beyond an open passage."""
+    rooms = data["rooms"]
+    joined = {}
+    for o in data["openings"]:
+        if o["kind"] in ("window", "slider", "entry"):
+            continue
+        both = [i for i, r in enumerate(rooms) if any(dress.seg_dist(o["a"], p, q) < 0.06 and dress.seg_dist(o["b"], p, q) < 0.06 for p, q in dress.edges(r["outline"]))]
+        for i in both:
+            joined.setdefault(i, []).extend((j, o["kind"]) for j in both if j != i)
+    at = rooms.index(room)
+    seen = {at}
+    for j, _ in joined.get(at, []):
+        seen.add(j)
+        seen.update(k for k, kind in joined.get(j, []) if kind == "open")
+    return seen
+
+
+# Which room each lamp, light strip and bulb is in.
+lamps_in = {}
+for ob in col_home.objects:
+    n = ob.name
+    ri = None
+    if n.startswith("cove:"):
+        ri = int(n[5:].split("~")[0])
+        if ob.type == "MESH" and "~led" not in n and "~on" not in n:
+            continue
+    elif n.startswith("down_shell:"):
+        ri = int(n[11:].split("_")[0])
+    elif n.startswith(("bulb_item:", "flame_item:")):
+        it = data["items"][int(n.split(":")[1])]
+        ri = data["rooms"].index(it["room"]) if it["room"] else None
+    if ri is not None:
+        lamps_in.setdefault(ri, []).append(ob)
+
+
 def rendered(path, w, h):
     """A finished render of this size is already there (a PNG's size is in its header)."""
     try:
@@ -675,7 +923,7 @@ def rendered(path, w, h):
     return head[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", head[16:24]) == (w, h)
 
 
-outdir = os.path.join(CACHE, "out", TYPE)
+outdir = opts.get("out") or os.path.join(CACHE, "out", TYPE)
 os.makedirs(outdir, exist_ok=True)
 
 
@@ -686,6 +934,12 @@ def shoot(path, lon, lat, ppd, samples):
     scene.render.resolution_x = int(round(math.degrees(lon) * ppd))
     scene.render.resolution_y = int(round(math.degrees(2 * lat) * ppd))
     scene.render.resolution_percentage = 100
+    if opts.get("crop"):
+        # A test piece: x0,x1,y0,y1 as fractions from the top left.
+        x0, x1, y0, y1 = map(float, opts["crop"].split(","))
+        r = scene.render
+        r.use_border = r.use_crop_to_border = True
+        r.border_min_x, r.border_max_x, r.border_min_y, r.border_max_y = x0, x1, 1 - y1, 1 - y0
     scene.render.filepath = path
     cy.samples = samples
     if KEEP and rendered(path, scene.render.resolution_x, scene.render.resolution_y):
@@ -707,6 +961,11 @@ for room in data["rooms"]:
         ob.hide_render = True
     cam.location = (v["at"][0], v["at"][1], EYE)
     cam.rotation_euler = (math.radians(90), 0, v["turn"])
+    daylight(room)
+    close = near(room)
+    for ri, obs in lamps_in.items():
+        for ob in obs:
+            ob.hide_render = ri not in close
     shoot(os.path.join(outdir, f"{room['slug']}.png"), v["span"], math.radians(LAT), PPD, SAMPLES)
     if FILL:
         shoot(os.path.join(outdir, f"{room['slug']}.all.png"), 2 * math.pi, math.pi / 2, float(opts["fillppd"]), int(opts["fillsamples"]))

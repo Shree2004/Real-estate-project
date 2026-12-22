@@ -13,11 +13,23 @@ for (walk.ts: roomShots, outsideView):
 
 import os
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "cache", "out")
 DST = os.path.join(HERE, "..", "..", "apps", "web", "public", "walk")
+
+
+
+def clean(im):
+    """Settles the speckle in half-clear glass: its transparency is not denoised by the renderer."""
+    a = im.getchannel("A")
+    calm = a.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.GaussianBlur(1.2))
+    # Only where the glass is, well inside its edges: solid things and outlines stay crisp.
+    glass = a.point(lambda v: 255 if 8 < v < 250 else 0).filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.MinFilter(5))
+    im.putalpha(Image.composite(calm, a, glass))
+    return im
+
 
 total = 0
 for kind in sorted(os.listdir(SRC)):
@@ -37,7 +49,7 @@ for kind in sorted(os.listdir(SRC)):
             else:
                 out = os.path.join(dst, stem + ".webp")
                 fill = stem.endswith(".all")
-                im.convert("RGBA").save(out, "WEBP", quality=78 if fill else 84, alpha_quality=90, method=6)
+                clean(im.convert("RGBA")).save(out, "WEBP", quality=78 if fill else 84, alpha_quality=90, method=6)
                 old = os.path.join(dst, stem + ".jpg")
                 if os.path.exists(old):
                     os.remove(old)

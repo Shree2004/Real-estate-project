@@ -63,7 +63,8 @@ export function FloorCard({
           <p className="mt-2 flex items-center gap-1.5 text-[11px] leading-tight whitespace-nowrap text-[#7d7f88]">
             <span className={`size-1.5 rounded-full ${soldOut ? 'bg-[#b3aca0]' : 'bg-[#5f9a6a]'}`} />
             {soldOut ? (
-              'Sold out'
+              // Homes on hold may come back, so that isn't sold out.
+              units.some((u) => u.status === 'hold') ? 'None available, some on hold' : 'Sold out'
             ) : (
               <>
                 {summary.available} of {summary.total} available
