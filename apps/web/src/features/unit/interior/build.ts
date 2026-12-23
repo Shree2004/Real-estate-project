@@ -92,6 +92,14 @@ class Kit {
     g.translate(x, y + h / 2, z);
     this.add(key, g, true);
   }
+  /** An upright slab from corner to corner, d thick from z; its pattern runs on from one slab to the next. */
+  slab(key: MatKey, x0: number, x1: number, y0: number, y1: number, z: number, d: number) {
+    if (x1 <= x0 || y1 <= y0) return;
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, d);
+    g.translate((x0 + x1) / 2, (y0 + y1) / 2, z + d / 2);
+    feetUV(g);
+    this.add(key, g, true);
+  }
   /** An upright cylinder (or cone) with its bottom at y. */
   cyl(key: MatKey, x: number, y: number, z: number, rTop: number, rBot: number, h: number, seg = 20) {
     const g = new THREE.CylinderGeometry(rTop, rBot, h, seg);
@@ -453,6 +461,7 @@ function assemble(l: UnitLayout) {
       h,
       st,
       items.filter((x) => x.room === room).map((x) => x.it),
+      wallAt(l, spaces[room], it, holeOf),
     );
     kit.pop();
     if (z0 === 0 && it.kind !== 'rug' && it.kind !== 'shower' && it.kind !== 'garden') {
@@ -494,6 +503,35 @@ function backEdge(it: Item): [Pt, Pt] {
     [x + w, y],
     [x + w, y + d],
   ];
+}
+
+/** The wall at an item's back, in feet along the item's own left to right from its middle. */
+interface Wall {
+  /** How far it runs either way before a corner or a doorway. */
+  from: number;
+  to: number;
+  windows: { x0: number; x1: number; y0: number; y1: number }[];
+}
+
+function wallAt(l: UnitLayout, room: LayoutRoom | undefined, it: Item, holeOf: (o: Opening, oi: number) => [number, number]): Wall {
+  const u = { top: [1, 0], bottom: [-1, 0], left: [0, -1], right: [0, 1] }[it.back];
+  const s = (p: Pt) => (p[0] - it.x - it.w / 2) * u[0] + (p[1] - it.y - it.d / 2) * u[1];
+  const span = (a: Pt, b: Pt) => [Math.min(s(a), s(b)), Math.max(s(a), s(b))];
+  const [a, b] = backEdge(it);
+  const edge = room && edges(room.outline).find(([p, q]) => along({ kind: 'open', a, b }, p, q));
+  if (!edge) return { from: -Infinity, to: Infinity, windows: [] };
+  let [from, to] = span(...edge);
+  const windows: Wall['windows'] = [];
+  l.openings.forEach((o, oi) => {
+    if (!along(o, ...edge)) return;
+    const [x0, x1] = span(o.a, o.b);
+    if (o.kind === 'window') {
+      const [y0, y1] = holeOf(o, oi);
+      windows.push({ x0, x1, y0, y1 });
+    } else if (x0 + x1 < 0) from = Math.max(from, x1);
+    else to = Math.min(to, x0);
+  });
+  return { from, to, windows };
 }
 
 // ---------------------------------------------------------------- openings
@@ -661,7 +699,7 @@ function chair(k: Kit, W: number, D: number) {
   k.box('cane', 0, 1.95, -d / 2 + 0.07, w - 0.3, 0.95, 0.04, 0, -0.08);
 }
 
-function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, st: Style, roomItems: Item[]) {
+function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, st: Style, roomItems: Item[], wall: Wall) {
   const back = -D / 2;
   const r = Math.min(W, D) / 2;
   switch (it.kind) {
@@ -778,7 +816,12 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
     case 'tv': {
       if (st === 'living') {
         // Fluted walnut wall, floating walnut unit with cane fronts, brass lamp and books.
-        const pw = Math.min(W + 2.6, 9.5);
+        // The panel stays on its wall, clear of the corner and any doorway, with the TV in its middle.
+        const half = Math.min(W + 2.6, 9.5) / 2;
+        const p0 = Math.max(-half, wall.from + 0.1);
+        const p1 = Math.min(half, wall.to - 0.1);
+        const pw = p1 - p0;
+        k.push(at((p0 + p1) / 2, 0, 0));
         k.box('fluted', 0, 0, back + 0.06, pw, 8.2, 0.12);
         const uw = pw - 1.2;
         k.box('walnut', 0, 0.7, back + 0.12 + 0.7, uw, 1.15, 1.4);
@@ -791,6 +834,7 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
         k.cyl('linenShade', uw / 2 - 0.5, 2.95, back + 0.8, 0.3, 0.42, 0.55, 20);
         books(k, -uw / 2 + 0.7, 1.85, back + 0.8, 1.0);
         k.cyl('ceramic', -uw / 2 + 1.5, 1.85, back + 0.8, 0.14, 0.2, 0.7, 14);
+        k.pop();
       } else {
         k.box('screen', 0, 3.7, back + 0.08, Math.min(W, 3.6), 2.05, 0.08);
       }
@@ -979,7 +1023,14 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
     case 'shower': {
       // Glass partition, rain shower and mixer, tiled niche; the master's in green zellige with a wooden stool.
       const metal: MatKey = st === 'masterBath' ? 'blackMetal' : 'brass';
-      if (st === 'masterBath') k.box('zelligeGreen', 0, 0, back + 0.02, W, 7.6, 0.04);
+      if (st === 'masterBath') {
+        // Tiled round the window, not across it.
+        const w = wall.windows[0] ?? { x0: 0, x1: 0, y0: 7.6, y1: 7.6 };
+        k.slab('zelligeGreen', -W / 2, W / 2, 0, w.y0, back, 0.04);
+        k.slab('zelligeGreen', -W / 2, W / 2, w.y1, 7.6, back, 0.04);
+        k.slab('zelligeGreen', -W / 2, w.x0, w.y0, w.y1, back, 0.04);
+        k.slab('zelligeGreen', w.x1, W / 2, w.y0, w.y1, back, 0.04);
+      }
       const gw = W * 0.62;
       k.box('glass', -W / 2 + gw / 2, 0.05, D / 2, gw, 6.6, 0.04);
       k.box(metal, -W / 2 + gw / 2, 6.62, D / 2, gw, 0.05, 0.06);
@@ -987,7 +1038,7 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
       k.box(metal, 0, 7.15, back + 0.5, 0.06, 0.06, 1.0);
       k.disc(metal, 0, 7.12, back + 1.0, 0.38, 0.05, 'y', 28);
       k.disc(metal, 0, 3.6, back + 0.06, 0.2, 0.06, 'z', 20);
-      k.box(metal, 0.6, 3.2, back + 0.06, 0.05, 2.4, 0.05);
+      k.box(metal, 0.6, 3.1, back + 0.06, 0.05, 1.85, 0.05);
       k.box('blackGlass', -0.9, 4.2, back + 0.045, 1.1, 0.9, 0.01);
       k.cyl('ceramic', -1.15, 4.2, back + 0.15, 0.08, 0.08, 0.42, 10);
       k.cyl('terracotta', -0.85, 4.2, back + 0.15, 0.07, 0.07, 0.34, 10);
@@ -1040,7 +1091,7 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
     }
     case 'mirrorOval': {
       // Walnut-framed oval floor mirror leaning on the wall.
-      k.push(new THREE.Matrix4().makeRotationX(-0.07).setPosition(0, 0, back + 0.25));
+      k.push(new THREE.Matrix4().makeRotationX(-0.07).setPosition(0, 0, back + 0.45));
       k.push(new THREE.Matrix4().makeScale(Math.min(W, 1.9) / 2, h / 2, 1).setPosition(0, z0 + h / 2, 0));
       k.disc('walnut', 0, 0, 0, 1, 0.1, 'z', 40);
       k.pop();

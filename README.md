@@ -75,7 +75,7 @@ python -P tools/render/publish.py
 2. `export-home.ts` writes each home type's rooms, furniture, lights and doorway views to `tools/render/cache/<type>.json`.
 3. `sky.py` renders what the windows look out on, one panorama per floor band (`garden`, `sky-mid`, `sky-high`): about a minute.
 4. `scene.py` builds the scene and renders each room (Cycles, GPU, denoised) to `tools/render/cache/out/<type>/<room>.png`, clear glass left transparent, plus a small all-round render from the same spot (`<room>.all.png`) for walking.
-   - `dress.py` furnishes it: bedding draped by a cloth simulation (kept in `cache/sim/`), soft cushions, pleated curtains, rugs, cove-lit ceilings, wall mouldings, prints, books, plants, a pressed steel sink. It keeps every piece's place and size from the plan.
+   - `dress.py` furnishes it: bedding draped by a cloth simulation (kept in `cache/sim/`), soft cushions, pleated curtains, rugs, cove-lit ceilings, wall mouldings, prints, books, plants, a pressed steel sink. It keeps every piece's place and size from the plan. Only plants may move, by up to half a metre, so no leaf goes through a wall (`scene.py: stand`).
    - Each room gets the sun through its own widest window; the sky is the same one the views use (`outside.py`).
    - Room names after the type render only those; `--samples 24 --ppd 4 --fill 0 --out <folder>` gives a quick preview, and `--crop x0,x1,y0,y1` (0-1) a detail at full quality.
    - `--keep 1` skips renders already done at full size, so an interrupted run carries on where it stopped. Move the old renders out of `cache/out/` first when re-rendering everything.

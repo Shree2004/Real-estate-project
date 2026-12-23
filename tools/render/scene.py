@@ -21,6 +21,7 @@ import math
 import os
 import struct
 import sys
+import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -657,6 +658,35 @@ for kind, power in (("bulb", 9.0), ("flame", 3.0)):
 models = {}
 
 
+CLOTH = ["#2f3d4f", "#8f4e36", "#d9cdb8", "#5f6b4a", "#b98d4e", "#e9e2d5", "#3a3a3c", "#7d8f86", "#a8644a", "#c7b299", "#4a5a6b", "#6b4a3a"]
+
+
+def bind_books(books):
+    """
+    Plain cloth bindings with a thin gilt line round them, in the home's own colours, instead of
+    the set's printed covers: homes 01 and 03 are mirror images, and lettering would read backwards.
+    """
+    n = 96
+    bound = {}
+    for m in {slot.material for o in books for slot in o.material_slots if slot.material}:
+        for node in m.node_tree.nodes:
+            if node.type != "TEX_IMAGE" or not node.image or "_cover" not in node.image.name:
+                continue
+            key = node.image.name
+            if key not in bound:
+                im = bpy.data.images.new(f"cloth {key}", n, n)
+                px = np.ones((n, n, 4), dtype=np.float32)
+                at = sum(ord(c) * (i + 3) for i, c in enumerate(key))
+                h = CLOTH[at % len(CLOTH)]
+                px[..., :3] = [int(h[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+                for y in (0.1, 0.9):
+                    px[int(y * n) : int(y * n) + 2, :, :3] = (0.72, 0.55, 0.3)
+                im.pixels.foreach_set(px.reshape(-1))
+                im.pack()
+                bound[key] = im
+            node.image = bound[key]
+
+
 def append_model(name, group=None):
     """A model's meshes, read in once and copied (sharing their geometry) after that."""
     folder = {"books": "decorative_book_set_01"}.get(name, name)
@@ -665,6 +695,8 @@ def append_model(name, group=None):
         with bpy.data.libraries.load(path, link=False) as (src, dst):
             dst.objects = [n for n in src.objects]
         models[folder] = [o for o in dst.objects if o is not None and o.type == "MESH"]
+        if name == "books":
+            bind_books(models[folder])
     return [o.copy() for o in models[folder]]
 
 
@@ -753,6 +785,92 @@ def place_books(centre, z, turn, pick):
             bpy.data.objects.remove(o)
 
 
+def reach_of(name):
+    """A sample of a model's points about its foot (as place_model stands it), its outermost ones among them."""
+    pts = []
+    for o in append_model(name):
+        v = np.empty(len(o.data.vertices) * 3, np.float32)
+        o.data.vertices.foreach_get("co", v)
+        m = np.array(Matrix.LocRotScale(o.location, o.rotation_euler, o.scale))
+        pts.append(v.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3])
+        bpy.data.objects.remove(o)
+    p = np.concatenate(pts)
+    lo, hi = p.min(axis=0), p.max(axis=0)
+    p -= np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])
+    a = np.linspace(0, 2 * math.pi, 48, endpoint=False)
+    far = np.unique((p[:, :2] @ np.stack([np.cos(a), np.sin(a)])).argmax(axis=0))
+    some = np.random.default_rng(1).choice(len(p), min(len(p), 1500), replace=False)
+    return p[np.concatenate([far, some])]
+
+
+# How high the pieces a plant may stand beside reach; anything not listed is about table height.
+FULL = {"wardrobe", "crockery", "tallCabinet", "fridge", "appliance", "shelf", "mirrorTall", "mirrorArch", "mirrorOval"}
+ABOVE = {"rug", "art", "ac", "pendant", "lantern", "mirror", "photos", "sconce", "uppers", "purifier"}
+
+
+def stand(name, it, turn):
+    """
+    Where a plant goes: as near its place on the plan as it can with its pot and leaves clear of
+    the walls, the furniture, the curtains and the doorways, turned whichever way fits best.
+    """
+    room = it["room"]
+    if not room:
+        return it["centre"], turn
+    pts = reach_of(name)
+    walls = [(np.array(p), np.array(q)) for p, q in dress.edges(room["outline"])]
+    solid = []
+    for o in data["items"]:
+        if o is it or o["room"] is not room or o["kind"] in ABOVE or o["kind"] in PLANTS:
+            continue
+        (cx, cy), (w, d) = o["centre"], o["size"]
+        solid.append((cx - w / 2, cx + w / 2, cy - d / 2, cy + d / 2, 9.0 if o["kind"] in FULL else 0.9))
+    for o in data["openings"]:
+        a, b = np.array(o["a"]), np.array(o["b"])
+        if o["kind"] == "open" or not any(dress.seg_dist(a, p, q) < 0.06 and dress.seg_dist(b, p, q) < 0.06 for p, q in walls):
+            continue
+        u = (b - a) / np.linalg.norm(b - a)
+        if o["kind"] in ("window", "slider"):
+            if room["style"] not in ("living", "master", "dining"):
+                continue
+            parts = [(a - u * 0.18, a + u * 0.25), (b - u * 0.25, b + u * 0.18)]
+            deep = 0.21
+        else:
+            parts, deep = [(a, b)], 0.3
+        for p, q in parts:
+            lo, hi = np.minimum(p, q), np.maximum(p, q)
+            flat = np.array([abs(u[1]), abs(u[0])]) * deep
+            solid.append((*sorted((lo[0] - flat[0], hi[0] + flat[0])), *sorted((lo[1] - flat[1], hi[1] + flat[1])), 9.0))
+    best = None
+    steps = np.arange(-0.5, 0.501, 0.05)
+    for k in range(12):
+        t = turn + k * math.pi / 6
+        c, s = math.cos(t), math.sin(t)
+        x0, y0, z = pts[:, 0] * c - pts[:, 1] * s, pts[:, 0] * s + pts[:, 1] * c, pts[:, 2]
+        for dx in steps:
+            for dy in steps:
+                far = math.hypot(dx, dy)
+                if far > 0.5 or (best and far >= best[0]):
+                    continue
+                x, y = x0 + it["centre"][0] + dx, y0 + it["centre"][1] + dy
+                odd = np.zeros(len(x), bool)
+                near = np.full(len(x), 9.0)
+                for (x1, y1), (x2, y2) in walls:
+                    if y1 != y2:
+                        odd ^= ((y1 > y) != (y2 > y)) & (x < (x2 - x1) * (y - y1) / (y2 - y1) + x1)
+                    e = np.array([x2 - x1, y2 - y1])
+                    g = np.clip(((x - x1) * e[0] + (y - y1) * e[1]) / (e @ e), 0, 1)
+                    near = np.minimum(near, np.hypot(x - x1 - g * e[0], y - y1 - g * e[1]))
+                cost = far + 40 * np.mean(~odd | (near < 0.03))
+                for a0, a1, b0, b1, top in solid:
+                    if best and cost >= best[0]:
+                        break
+                    cost += 6 * np.mean((x > a0) & (x < a1) & (y > b0) & (y < b1) & (z < top))
+                if best is None or cost < best[0]:
+                    best = (cost, (it["centre"][0] + dx, it["centre"][1] + dy), t, far)
+    print(f"{it['kind']} {it['i']} in {room['name']}: moved {best[3]:.2f} m, left over {best[0] - best[3]:.3f}", flush=True)
+    return best[1], best[2]
+
+
 # A 1.35 m leafy plant in a terracotta pot, a 0.84 m one, and a small succulent.
 PLANTS = {"plantTall": "potted_plant_01", "plant": "potted_plant_02", "planter": "potted_plant_02"}
 for it in data["items"]:
@@ -761,7 +879,8 @@ for it in data["items"]:
         continue
     for key in [t for t in objects if t.startswith(f"item:{it['i']}:")]:
         bpy.data.objects.remove(objects.pop(key))
-    place_model(model, it["centre"], None, it["z"], turn=(it["i"] * 1.7) % 6.28)
+    spot, turn = stand(model, it, (it["i"] * 1.7) % 6.28)
+    place_model(model, spot, None, it["z"], turn=turn)
 
 dresser.furnish()
 
