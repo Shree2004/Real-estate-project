@@ -88,7 +88,10 @@ const Compass = ({ heading }: { heading: number }) => (
 export function WalkPage() {
   const { room: slug } = useParams();
   const navigate = useNavigate();
-  const phone = useMedia('(max-width: 767px)');
+  const narrow = useMedia('(max-width: 767px)');
+  // A phone held sideways is wide enough for the plan card, but far too short for it.
+  const short = useMedia('(max-height: 500px)');
+  const phone = narrow || short;
   const { unit, tower, layout, query, type, slot } = useHome();
   const slugs = useMemo(() => (layout ? roomSlugs(layout) : []), [layout]);
   // Each room's render, made once per home type and turned to match how this home is placed.
@@ -156,7 +159,7 @@ export function WalkPage() {
         onGo={onGo}
         onHeading={setHeading}
         onSpot={setSpot}
-        compact={phone}
+        compact={narrow}
       />
     </Suspense>
   );

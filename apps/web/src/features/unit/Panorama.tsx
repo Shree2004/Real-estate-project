@@ -9,10 +9,10 @@ import { angleDiff, bearing, exitsOf, sightOf, type Exit, type RoomShot } from '
 
 /**
  * S4 — standing in a room. Each room is a photoreal render from just inside its door, made
- * offline from the plan (tools/render), reaching about 180° round in the small rooms and 270°
- * in the others. Drag to look round within it. A doorway walks you on to the next room: you
- * turn to it and walk through, the home in true depth around you (stroll.ts), and arrive on
- * the next room's render. Clear windows look out on the view from this home's floor.
+ * offline from the plan (tools/render), reaching 320° round: all but the doorway at your back.
+ * Drag to look round within it. A doorway walks you on to the next room: you turn to it and
+ * walk through, the home in true depth around you (stroll.ts), and arrive on the next room's
+ * render. Clear windows look out on the view from this home's floor.
  */
 
 export interface PanoramaProps {
@@ -39,6 +39,8 @@ export interface PanoramaProps {
 }
 
 const still = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** How many of the next rooms' renders wait on the GPU: phones have little to spare, and a hall can have eight rooms off it. */
+const AHEAD = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches ? 3 : Infinity;
 const rad = THREE.MathUtils.degToRad;
 const clamp = THREE.MathUtils.clamp;
 const FOV_MIN = rad(30);
@@ -81,7 +83,7 @@ function loadRender(url: string, gl: THREE.WebGLRenderer, mips = true): Promise<
   return p;
 }
 
-/** Let go of renders no longer near (each is ~20 MB on the GPU). */
+/** Let go of renders no longer near (each is ~40 MB on the GPU). */
 function keepOnly(urls: Set<string>, keep: string) {
   for (const [url, p] of cache)
     if (!urls.has(url) && url !== keep) {
@@ -103,12 +105,14 @@ interface Layer {
   room: number;
   shot: RoomShot | null;
   tex: THREE.Texture | null;
+  /** The room's small all-round render: it carries on past the main one's edges. */
+  fill: THREE.Texture | null;
   cam: Cam;
 }
 
 const hfovOf = (fov: number, aspect: number) => 2 * Math.atan(Math.tan(fov / 2) * aspect);
 
-/** Keeps a view inside its render: no edges, no black. */
+/** Keeps a view inside its render, clear of the edges. */
 function fit(cam: Cam, shot: RoomShot, aspect: number) {
   const maxV = 2 * (shot.lat - EDGE);
   const maxH = shot.span - 2 * EDGE;
@@ -129,14 +133,17 @@ const vertex = /* glsl */ `
 
 /**
  * Two renders, each seen through its own camera (yaw, pitch, fov), the second dissolving in
- * over the first. A render covers longitudes centre ± span/2 and latitudes ± lat; where it is
- * transparent (clear glass), the view from this floor shows through.
+ * over the first. A render covers longitudes centre ± span/2 and latitudes ± lat; past that
+ * (the corners of the screen, turned or tilted to the limit) its all-round companion carries
+ * on. Where they are transparent (clear glass), the view from this floor shows through.
  */
 const fragment = /* glsl */ `
   varying vec2 vNdc;
   uniform float aspect;
   uniform sampler2D texA;
   uniform sampler2D texB;
+  uniform sampler2D fillA;
+  uniform sampler2D fillB;
   uniform vec3 camA;
   uniform vec3 camB;
   uniform vec4 imgA;
@@ -154,22 +161,26 @@ const fragment = /* glsl */ `
     return vec3(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy);
   }
 
-  vec3 see(sampler2D tex, vec3 cam, vec4 img) {
+  vec3 see(sampler2D tex, sampler2D fill, vec3 cam, vec4 img) {
     vec3 d = ray(cam);
     float b = atan(d.x, -d.z);
     float e = asin(clamp(d.y, -1.0, 1.0));
     float lon = mod(b - img.x + PI, 2.0 * PI) - PI;
     float u = 0.5 + lon / img.y;
     float v = 0.5 + e / (2.0 * img.z);
-    if (img.w > 0.5) u = 1.0 - u;
-    float k = smoothstep(0.0, 0.01, u) * smoothstep(0.0, 0.01, 1.0 - u) * smoothstep(0.0, 0.02, v) * smoothstep(0.0, 0.02, 1.0 - v);
-    vec4 c = texture2D(tex, clamp(vec2(u, v), 0.0, 1.0));
-    return mix(vec3(0.043, 0.067, 0.125), c.rgb + skyAt(d) * (1.0 - c.a), k);
+    float uf = 0.5 + lon / (2.0 * PI);
+    if (img.w > 0.5) {
+      u = 1.0 - u;
+      uf = 1.0 - uf;
+    }
+    float k = smoothstep(0.0, 0.005, u) * smoothstep(0.0, 0.005, 1.0 - u) * smoothstep(0.0, 0.015, v) * smoothstep(0.0, 0.015, 1.0 - v);
+    vec4 c = mix(texture2D(fill, vec2(uf, 0.5 + e / PI)), texture2D(tex, clamp(vec2(u, v), 0.0, 1.0)), k);
+    return c.rgb + skyAt(d) * (1.0 - c.a);
   }
 
   void main() {
-    vec3 c = see(texA, camA, imgA);
-    if (mixB > 0.001) c = mix(c, see(texB, camB, imgB), mixB);
+    vec3 c = see(texA, fillA, camA, imgA);
+    if (mixB > 0.001) c = mix(c, see(texB, fillB, camB, imgB), mixB);
     gl_FragColor = vec4(c, 1.0);
   }`;
 
@@ -219,8 +230,8 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
   const aspectRef = useRef(aspect);
   aspectRef.current = aspect;
 
-  const A = useRef<Layer>({ room: -1, shot: null, tex: null, cam: { yaw: 0, pitch: PITCH0, fov: base } });
-  const B = useRef<Layer>({ room: -1, shot: null, tex: null, cam: { yaw: 0, pitch: PITCH0, fov: base } });
+  const A = useRef<Layer>({ room: -1, shot: null, tex: null, fill: null, cam: { yaw: 0, pitch: PITCH0, fov: base } });
+  const B = useRef<Layer>({ room: -1, shot: null, tex: null, fill: null, cam: { yaw: 0, pitch: PITCH0, fov: base } });
   const mixB = useRef(0);
   const spin = useRef({ yaw: 0, pitch: 0 });
   const tweens = useRef<Tween[]>([]);
@@ -242,6 +253,8 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
           aspect: { value: 1 },
           texA: { value: null },
           texB: { value: null },
+          fillA: { value: null },
+          fillB: { value: null },
           camA: { value: new THREE.Vector3() },
           camB: { value: new THREE.Vector3() },
           imgA: { value: new THREE.Vector4(0, Math.PI, 1, 0) },
@@ -411,6 +424,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     a.room = to;
     a.shot = shots[to];
     a.tex = w.main.get(to) ?? null;
+    a.fill = w.fill.get(to) ?? null;
     a.cam = { yaw: w.plan.endYaw, pitch: PITCH0, fov: base };
     fit(a.cam, a.shot, aspectRef.current);
     mixB.current = 0;
@@ -442,16 +456,20 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     const settle = () => {
       setShown(room);
       const near = new Set([next.url, next.fill]);
-      for (const e of exitsOf(layout, room, next.at)) {
+      const exits = exitsOf(layout, room, next.at).sort((p, q) => p.dist - q.dist);
+      exits.forEach((e, i) => {
         const s = shots[e.to];
-        if (s) {
+        if (!s) return;
+        near.add(s.fill);
+        void loadRender(s.fill, gl, false).catch(() => {});
+        if (i < AHEAD) {
           near.add(s.url);
-          near.add(s.fill);
           void loadRender(s.url, gl).catch(() => {});
-          void loadRender(s.fill, gl, false).catch(() => {});
+        } else {
+          // Just downloaded, ready to load in a moment.
+          new Image().src = s.url;
         }
-      }
-      void loadRender(next.fill, gl, false).catch(() => {});
+      });
       keepOnly(near, outside);
       for (const [r, m] of maps.current)
         if (r !== room) {
@@ -463,15 +481,16 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     };
     const arrive = (c: Cam) => fit(c, next, aspectRef.current);
     const first = !a.shot;
-    const pending = loadRender(next.url, gl);
+    const pending = Promise.all([loadRender(next.url, gl), loadRender(next.fill, gl, false).catch(() => null)]);
 
     if (first || still || a.room === room) {
       Promise.all([pending, skyReady])
-        .then(([t]) => {
+        .then(([[t, f]]) => {
           if (dead) return;
           a.room = room;
           a.shot = next;
           a.tex = t;
+          a.fill = f;
           a.cam = { yaw: next.look, pitch: PITCH0, fov: base };
           arrive(a.cam);
           mixB.current = 0;
@@ -540,7 +559,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
       });
     }
     pending
-      .then((t) => {
+      .then(([t, f]) => {
         if (dead) return;
         const b = B.current;
         const f0 = a.cam.fov;
@@ -548,6 +567,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
         b.room = room;
         b.shot = next;
         b.tex = t;
+        b.fill = f;
         b.cam = { yaw: next.look, pitch: PITCH0, fov: fb };
         arrive(b.cam);
         const fb0 = b.cam.fov;
@@ -657,6 +677,8 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     u.aspect.value = aspect;
     u.texA.value = a.tex ?? blank;
     u.texB.value = b.tex ?? blank;
+    u.fillA.value = a.fill ?? blank;
+    u.fillB.value = b.fill ?? blank;
     const put = (v: THREE.Vector3, wv: THREE.Vector4, l: Layer) => {
       v.set(l.cam.yaw, l.cam.pitch, l.cam.fov);
       if (l.shot) wv.set(l.shot.yaw, l.shot.span, l.shot.lat, l.shot.flip ? 1 : 0);

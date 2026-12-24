@@ -53,7 +53,7 @@ Both towers are modelled in 3D from the developer's render (an artist's impressi
 
 ## Walkthrough
 
-- **One room at a time, from its doorway.** Each room is a photoreal render taken from just inside the door you'd come in by on the way from the front door (`walk.ts: doorViews`), looking into the room. You can turn about 180° in the toilets, utility and kitchen and about 270° in the bedrooms, living, dining, hall and foyer, and look a little up and down; the view always stays inside the render (`Panorama.tsx`). Doors standing open in the room are swung right back in its render, so doorways show through to the next room.
+- **One room at a time, from its doorway.** Each room is a photoreal render taken from just inside the door you'd come in by on the way from the front door (`walk.ts: doorViews`), looking into the room. You can turn 320° in every room, all but the doorway at your back, and look up and down; the view always stays inside the render (`Panorama.tsx`). Doors standing open in the room are swung right back in its render, so doorways show through to the next room.
 - **Walking.** Doorways in sight carry a marker; doorways round a corner, and the way back, sit at the side. Tap one and you walk there: the home is built in 3D from the same plan the renders come from, and each room's render is laid back onto it from the spot it was taken (`stroll.ts`), so you turn, walk through the doorway in true depth with a gentle step, and arrive exactly on the next room's render. Going back through a door behind you, you step back through it. The room tabs walk you there room by room; a room picked on the small plan takes you straight there. Mirrored homes (home 03) see the same renders flipped to match.
 - **The view from your floor.** Clear windows are left transparent in the renders and filled by floor: the garden at tree height up to floor 5, open sky over the city from floor 6, the city further below from floor 20 (`walk.ts: outsideView`).
 - **No balcony walkthrough.** Balconies are seen through their glass doors but aren't places to stand.
@@ -96,6 +96,6 @@ Prata for headings, Karla for everything else (`@fontsource/prata`, `@fontsource
 | 1 | Tower: two 3D towers, day/sunset/night, floor hover + card, fly-in zoom | done |
 | 2 | Floor plan + fly-in transition | done |
 | 3 | 3D unit dollhouse + specs | done |
-| 4 | Walkthrough | done; new room renders and a 320° turn in progress |
+| 4 | Walkthrough | done |
 | 5 | Book a visit, mobile, performance, legal notices | done |
 | 6–8 | API, admin, deploy | planned: `docs/admin-panel-plan.md` |

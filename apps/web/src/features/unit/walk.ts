@@ -141,12 +141,12 @@ export interface DoorView {
 }
 
 const views = new WeakMap<UnitLayout, DoorView[]>();
-const SMALL = /toilet|bath|utility|kitchen/i;
+/** How far round you can turn in every room: 320°, all but the doorway at your back. */
+const SPAN = (320 * Math.PI) / 180;
 
 /**
  * Each room as you'd first see it: standing just inside the door you come in by on the way
- * from the front door, looking into the room. Small rooms (toilets, utility, kitchen) show
- * about 180° round from there, the others about 270°.
+ * from the front door, looking into the room, with all but the 40° at your back in view.
  */
 export function doorViews(layout: UnitLayout): DoorView[] {
   const known = views.get(layout);
@@ -179,7 +179,7 @@ export function doorViews(layout: UnitLayout): DoorView[] {
     const B = bounds(room.outline);
     const centre = innerPoint(room.outline);
     if (!p) {
-      out[ri] = { from: -1, via: layout.openings[0], at: centre, yaw: 0, span: Math.PI * 1.5, look: 0 };
+      out[ri] = { from: -1, via: layout.openings[0], at: centre, yaw: 0, span: SPAN, look: 0 };
       return;
     }
     const m = mid(p.via);
@@ -203,7 +203,7 @@ export function doorViews(layout: UnitLayout): DoorView[] {
     // Look into the room: halfway between straight in and towards its middle.
     const a = Math.atan2(n[0], -n[1]);
     const yawAt = (q: Pt) => a + angleDiff(bearing(q, centre), a) * 0.5;
-    const span = SMALL.test(room.name) ? Math.PI : Math.PI * 1.5;
+    const span = SPAN;
     // How open the view is from a point (0–1): along each line of sight, how far the eye carries
     // before a wall or anything standing at eye height (wardrobes, the fridge, wall cabinets).
     // A surface a foot or two away fills the picture, so near ones count heavily against; the
@@ -281,7 +281,8 @@ export function doorViews(layout: UnitLayout): DoorView[] {
       if (on) {
         const t = bearing(at, mid(on));
         const off = angleDiff(t, yaw);
-        const lim = span / 2 - 0.6;
+        // (The viewer itself stops the view short of the render's edge, by the screen's shape.)
+        const lim = span / 2 - 0.3;
         look = yaw + Math.max(-lim, Math.min(lim, off));
       }
     }

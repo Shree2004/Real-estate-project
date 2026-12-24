@@ -357,9 +357,9 @@ export function UnitPage() {
             style={{ background: 'radial-gradient(85% 80% at 50% 40%, #223050, #0d1423 78%)' }}
           >
             {stage}
-            <p className="pointer-events-none absolute top-4 right-16 left-5 text-[11px] text-white/40">Drag to turn · scroll to zoom · tap a floor circle or drag the figure in to step inside</p>
+            <p className="pointer-events-none absolute top-4 right-16 left-5 text-[11px] text-white/40 [@media(max-height:500px)]:hidden">Drag to turn · scroll to zoom · tap a floor circle or drag the figure in to step inside</p>
             <div className="absolute top-4 right-4">{compass}</div>
-            <MiniPlan className="absolute bottom-4 left-4 w-[190px]" layout={layout} active={active} onHover={setHovered} onPick={(i) => pick(i === selected ? null : i)} />
+            <MiniPlan className="absolute bottom-4 left-4 w-[190px] [@media(max-height:500px)]:hidden" layout={layout} active={active} onHover={setHovered} onPick={(i) => pick(i === selected ? null : i)} />
             <div className="absolute inset-x-0 bottom-5 flex justify-center">{roomChip}</div>
             <div className="absolute right-4 bottom-4">{pegman}</div>
           </div>
