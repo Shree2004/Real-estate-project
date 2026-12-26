@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { contains, type Pt, type UnitLayout } from '@re/shared';
 import { buildHomeParts } from './interior/build';
 import type { MatKey } from './interior/materials';
-import { angleDiff, bearing, doorViews, exitsOf, type RoomShot } from './walk';
+import { angleDiff, bearing, doorViews, exitsOf, PASSAGE, type RoomShot } from './walk';
 
 /**
  * Walking from room to room. The home is built in 3D (the same build the renders were made
@@ -453,12 +453,16 @@ export function planWalk(layout: UnitLayout, shots: RoomShot[], from: number, to
   const tEnd = heading(length);
   const lim = B.span / 2 - hfov / 2 - 0.12;
   const inB = (y: number) => Math.abs(angleDiff(y, B.yaw)) < lim;
-  const ahead = inB(tEnd) ? tEnd : B.look;
+  // Into a hall you keep facing the way you walk; into a room you finish turned towards its
+  // best view, by no more than a glance aside.
+  const hall = PASSAGE.test(layout.rooms[to].name);
+  const aside = angleDiff(B.look, tEnd);
+  const ahead = !inB(tEnd) ? B.look : hall ? tEnd : tEnd + Math.max(-1, Math.min(1, aside));
   // A doorway within about 100° of where you look: turn to it, then walk. One right behind
   // you: step back through it still facing the same way, if the next room's render reaches
-  // that way; otherwise turn as you walk.
+  // that way and that is a fair view of it; otherwise turn as you walk.
   const single = rooms.length === 2;
-  const mode: 'walk' | 'back' | 'glide' = Math.abs(angleDiff(t0, yaw0)) <= 1.75 || !single ? 'walk' : inB(yaw0) ? 'back' : 'glide';
+  const mode: 'walk' | 'back' | 'glide' = Math.abs(angleDiff(t0, yaw0)) <= 1.75 || !single ? 'walk' : !hall && inB(yaw0) && Math.abs(angleDiff(yaw0, B.look)) < 1.2 ? 'back' : 'glide';
   const endYaw = mode === 'back' ? yaw0 : ahead;
   const turn = mode === 'walk' ? angleDiff(t0, yaw0) : 0;
   const spin = mode === 'glide' ? angleDiff(endYaw, yaw0) : 0;

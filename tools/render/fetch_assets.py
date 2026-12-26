@@ -56,9 +56,9 @@ MODELS = [
     "anthurium_botany_01",
 ]
 
-# The garden seen from the low floors, and the sky (lighting every room, and seen from floor 6 up).
-# The sunset lights the towers (tower.py).
-HDRIS = [("pretoria_gardens", "4k"), ("kloofendal_48d_partly_cloudy_puresky", "4k"), ("qwantani_sunset_puresky", "4k")]
+# The park seen from the low floors, and the late-afternoon sky (lighting every room, and seen
+# from floor 6 up). The other two light the towers by day and at sunset (tower.py).
+HDRIS = [("ballawley_park", "4k"), ("qwantani_late_afternoon_puresky", "4k"), ("kloofendal_48d_partly_cloudy_puresky", "4k"), ("qwantani_sunset_puresky", "4k")]
 
 # Full-size sky pictures: the backdrop of the front page by day and at sunset (bake_hero.py).
 SKIES = ["kloofendal_48d_partly_cloudy_puresky", "kloppenheim_06_puresky"]

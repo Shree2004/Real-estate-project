@@ -9,18 +9,18 @@ import { pathOf, SCALE, type FloorDrawing, type PlanOpening, type PlanUnit, type
  * a glance. Drawn once per floor; the hover layer sits on top.
  */
 
-const WALL = '#dfe7f2';
-const GLASS = '#9cc4ea';
-const SLAB = '#0c1a36';
-const CORE = '#0f2246';
-const LOBBY = '#142e5c';
-const BALCONY = '#1a4580';
-const RAIL = '#6b95cc';
-const INK = 'rgba(223,231,242,.62)';
+const WALL = '#e9e6df';
+const GLASS = '#a9c8e6';
+const SLAB = '#161b27';
+const CORE = '#1c2230';
+const LOBBY = '#262e3f';
+const BALCONY = '#33405a';
+const RAIL = '#94a3bd';
+const INK = 'rgba(236,234,228,.78)';
 const ENTRY = '#e3b873';
 
-/** Each home's colour by status: teal is free, amber held, deep navy sold. */
-export const FILL: Record<UnitStatus, string> = { available: '#227a73', hold: '#7a5f31', sold: '#183a70' };
+/** Each home's colour by status: green is open, amber held, slate sold. */
+export const FILL: Record<UnitStatus, string> = { available: '#2a7566', hold: '#8a6733', sold: '#3a455d' };
 
 const T_ROOM = 2.6;
 const T_UNIT = 4.4;
@@ -54,7 +54,7 @@ function Openings({ u, fill }: { u: PlanUnit; fill: string }) {
           const [lx, ly] = vertical ? [x0 + inward * w, y0] : [x0, y0 + inward * w];
           const [ex, ey] = o.b;
           // The front door is drawn in brass, with a tag outside it, so you can see where you come in.
-          const [tx, ty] = vertical ? [cx - inward * 15, cy] : [cx, cy - inward * 13];
+          const [tx, ty] = vertical ? [cx - inward * 24, cy] : [cx, cy - inward * 14];
           return (
             <g key={i}>
               <R box={span(o, T_UNIT + 1.6)} fill={fill} />
@@ -68,9 +68,9 @@ function Openings({ u, fill }: { u: PlanUnit; fill: string }) {
               />
               <R box={span(o, T_UNIT + 1.2)} fill={ENTRY} />
               <g transform={`translate(${tx} ${ty})`}>
-                <rect x={-16} y={-6} width={32} height={12} rx={6} fill={ENTRY} />
-                <text y={2.6} textAnchor="middle" fontSize={6.4} letterSpacing={1} fontWeight={700} fill="#0b1630">
-                  ENTRY
+                <rect x={-18} y={-7.5} width={36} height={15} rx={4} fill={ENTRY} />
+                <text y={3.7} textAnchor="middle" fontSize={11} fontWeight={600} fill="#10141d">
+                  Entry
                 </text>
               </g>
             </g>
@@ -95,16 +95,26 @@ function Openings({ u, fill }: { u: PlanUnit; fill: string }) {
   );
 }
 
+/** The size (in plan units) a name can have to fit this wide: 12 px on screen if it can, 9.5 at the least, or none. */
+function fitText(t: string, w: number, k: number) {
+  const size = Math.min(12 / k, w / (t.length * 0.53));
+  return size * k >= 9.5 ? size : null;
+}
+
 /** Stairs, lifts, shafts and the lift lobby, drawn as lines, each with its name. */
-function Core({ drawing, compact }: { drawing: FloorDrawing; compact: boolean }) {
+function Core({ drawing, k }: { drawing: FloorDrawing; k: number }) {
   const line = { stroke: WALL, strokeOpacity: 0.55, strokeWidth: 1 };
   const inset = (r: Rect, d: number): Rect => ({ x: r.x + d, y: r.y + d, w: r.w - 2 * d, h: r.h - 2 * d });
-  const label = (r: Rect, t: string, dy = 0) =>
-    !compact && (
-      <text x={r.x + r.w / 2} y={r.y + r.h / 2 + 3 + dy} textAnchor="middle" fontSize={r.w < 70 ? 6 : 7.5} letterSpacing={1.2} fontWeight={600} fill={INK}>
-        {t.toUpperCase()}
-      </text>
+  const label = (r: Rect, t: string, y = r.y + r.h / 2, room = r.w - 4) => {
+    const size = fitText(t, room, k);
+    return (
+      size && (
+        <text x={r.x + r.w / 2} y={y + size * 0.36} textAnchor="middle" fontSize={size} fontWeight={500} fill={INK}>
+          {t}
+        </text>
+      )
     );
+  };
   return (
     <g>
       <R box={drawing.coreBox} fill={CORE} />
@@ -114,7 +124,8 @@ function Core({ drawing, compact }: { drawing: FloorDrawing; compact: boolean })
           return (
             <g key={i}>
               <R box={r} fill={LOBBY} />
-              {label(r, c.label)}
+              {/* (The front doors' tags stand at both ends of it.) */}
+              {label(r, c.label, undefined, r.w - 90)}
             </g>
           );
         if (c.kind === 'lift') {
@@ -130,7 +141,7 @@ function Core({ drawing, compact }: { drawing: FloorDrawing; compact: boolean })
         if (c.kind === 'stair') {
           // Two flights side by side, treads across, a landing at the top.
           const b = inset(r, 5);
-          const land = 14;
+          const land = 16;
           const n = Math.floor((b.h - land) / 8);
           return (
             <g key={i}>
@@ -139,11 +150,7 @@ function Core({ drawing, compact }: { drawing: FloorDrawing; compact: boolean })
                 <line key={k} x1={b.x} x2={b.x + b.w} y1={b.y + land + k * 8} y2={b.y + land + k * 8} {...line} strokeOpacity={0.3} />
               ))}
               <line x1={b.x + b.w / 2} x2={b.x + b.w / 2} y1={b.y + land} y2={b.y + b.h} {...line} strokeWidth={T_ROOM} strokeOpacity={0.7} />
-              {!compact && (
-                <text x={b.x + b.w / 2} y={b.y + 10} textAnchor="middle" fontSize={5.6} letterSpacing={0.8} fontWeight={600} fill={INK}>
-                  {c.label.toUpperCase()}
-                </text>
-              )}
+              {label(b, c.label.replace('Staircase', 'Stairs'), b.y + land / 2)}
             </g>
           );
         }
@@ -172,11 +179,12 @@ function Core({ drawing, compact }: { drawing: FloorDrawing; compact: boolean })
 /** The still drawing: homes by status, walls, glass, room names. */
 export const PlanArt = memo(function PlanArt({
   drawing,
-  compact,
+  k,
   status,
 }: {
   drawing: FloorDrawing;
-  compact: boolean;
+  /** Pixels on screen to a unit of the plan: names are sized by it, and left out where they'd be too small. */
+  k: number;
   /** Status by slot code. */
   status: Record<string, UnitStatus>;
 }) {
@@ -184,11 +192,11 @@ export const PlanArt = memo(function PlanArt({
   const fillOf = (u: PlanUnit) => FILL[status[u.code] ?? 'sold'];
   const slab = pathOf(drawing.slab);
   const edge = (side: Side) => {
-    const t = edges[side].toUpperCase();
-    const c = { fontSize: compact ? 20 : 11, letterSpacing: 3.4, fontWeight: 600, fill: 'rgba(226,232,244,.42)', textAnchor: 'middle' as const };
-    if (side === 'top') return <text {...c} x={W / 2} y={P.y - 52}>{t}</text>;
+    const t = edges[side];
+    const c = { fontSize: Math.min(13 / k, 32), fontWeight: 500, fill: 'rgba(240,238,232,.75)', textAnchor: 'middle' as const };
+    if (side === 'top') return <text {...c} x={W / 2} y={P.y - 20}>{t}</text>;
     if (side === 'bottom') return <text {...c} x={W / 2} y={P.y + P.h + 66}>{t}</text>;
-    const x = side === 'left' ? P.x - 60 : P.x + P.w + 60;
+    const x = side === 'left' ? P.x - 44 : P.x + P.w + 52;
     return (
       <text {...c} x={x} y={H / 2} transform={`rotate(${side === 'left' ? -90 : 90} ${x} ${H / 2})`}>
         {t}
@@ -211,8 +219,8 @@ export const PlanArt = memo(function PlanArt({
       {(['top', 'right', 'bottom', 'left'] as Side[]).map((s) => (
         <g key={s}>{edge(s)}</g>
       ))}
-      {!compact && (
-        <g transform={`translate(${W - 46} 46)`} opacity={0.6}>
+      {k > 0.5 && (
+        <g transform={`translate(${W - 30} 40)`} opacity={0.6}>
           <circle r={18} fill="none" stroke="#e2e8f4" strokeWidth={1} />
           <path d="M 0 -14 L 5.5 5 L 0 1.5 L -5.5 5 Z" fill="#e2e8f4" />
           <text y={-23} textAnchor="middle" fontSize={10} fontWeight={700} fill="#e2e8f4">
@@ -230,7 +238,7 @@ export const PlanArt = memo(function PlanArt({
       {units.map((u) => (
         <path key={u.code} d={pathOf(u.outline)} fill={fillOf(u)} />
       ))}
-      <Core drawing={drawing} compact={compact} />
+      <Core drawing={drawing} k={k} />
 
       {/* Walls. */}
       <g fill="none" stroke={WALL} strokeLinejoin="miter">
@@ -269,17 +277,25 @@ export const PlanArt = memo(function PlanArt({
       <path d={slab} fill="url(#fp-light)" pointerEvents="none" />
 
       {/* Room names, where they fit; the home's own name takes its living room. */}
-      {!compact &&
+      {k > 0 &&
         units.flatMap((u) =>
           u.rooms.map((room, i) => {
-            if (room.type === 'bath' || i === u.badge.room) return null;
-            const t = room.name.toUpperCase();
-            const tw = t.length * 5.4 + 4;
-            if (Math.min(room.w, room.h) < 34 || room.w < tw + 10) return null;
+            // (The front door's own tag speaks for the foyer.)
+            if (room.type === 'bath' || room.type === 'foyer' || i === u.badge.room) return null;
+            if (Math.min(room.w, room.h) < 34) return null;
+            // On one line if it fits, else a word to a line.
+            const one = fitText(room.name, room.w - 12, k);
+            const lines = one ? [room.name] : room.name.split(' ');
+            const size = one ?? Math.min(...lines.map((w) => fitText(w, room.w - 12, k) ?? 0));
+            if (!size) return null;
             const [x, y] = innerPoint(room.poly);
             return (
-              <text key={`${u.code}${i}`} x={x} y={y + 3} textAnchor="middle" fontSize={8} letterSpacing={1.4} fontWeight={600} fill={INK}>
-                {t}
+              <text key={`${u.code}${i}`} x={x} y={y + size * (0.36 - (lines.length - 1) * 0.6)} textAnchor="middle" fontSize={size} fontWeight={500} fill={INK}>
+                {lines.map((line, n) => (
+                  <tspan key={n} x={x} dy={n ? size * 1.2 : 0}>
+                    {line}
+                  </tspan>
+                ))}
               </text>
             );
           }),

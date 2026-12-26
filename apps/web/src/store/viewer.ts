@@ -21,7 +21,7 @@ interface ViewerState {
 export const useViewer = create<ViewerState>((set) => ({
   hoveredFloor: null,
   detailsFloor: null,
-  timeOfDay: 'day',
+  timeOfDay: 'sunset',
   lowQuality: false,
   setHoveredFloor: (hoveredFloor) => set(hoveredFloor === null ? { hoveredFloor } : { hoveredFloor, detailsFloor: hoveredFloor }),
   clearDetails: () => set({ detailsFloor: null }),

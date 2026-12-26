@@ -196,7 +196,8 @@ export const LAYOUT_3BHK = drawn({
   windows: [h(0, 1, 11), v(0, 1.5, 5.5), h(3, 13, 22), h(7, 24, 27), v(0, 16, 19), v(2, 22, 29), h(31, 3, 13), h(31, 15, 18), h(38.5, 20, 23), h(38.5, 26, 32)],
   sliders: [h(5, 30, 40.5)],
   doors: [h(15, 8.75, 11.75), h(15, 4, 7), h(15, 19, 22), h(15, 23.5, 26.5), h(20, 10, 13), h(23, 15, 18), h(30.5, 19.5, 22.5)],
-  open: [v(28, 15, 21), h(21, 31, 41), v(31, 21, 30.5), h(30.5, 24, 26.5), h(30.5, 34, 41)],
+  // Living, dining and hall are one open space, as drawn: no wall anywhere along the hall's stepped edge.
+  open: [v(28, 15, 21), h(21, 28, 31), h(21, 31, 41), v(31, 21, 30.5), h(30.5, 24, 26.5), h(30.5, 34, 41)],
   entry: v(41, 33.5, 37),
   furniture: [
     // Master bedroom

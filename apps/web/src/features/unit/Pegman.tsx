@@ -44,7 +44,7 @@ export function Pegman({
       <button
         aria-label="Walk through: drag the figure into a room, or tap to step in"
         title="Drag into a room to step inside"
-        className={`group glass-strong flex touch-none items-center gap-2.5 rounded-full p-1.5 select-none ${compact ? '' : 'pr-4'}`}
+        className={`group sheet sheet-still flex touch-none items-center gap-3 rounded-[16px] p-2 select-none ${compact ? '' : 'pr-5'}`}
         onPointerDown={(e) => {
           try {
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -85,16 +85,13 @@ export function Pegman({
         }}
       >
         <span
-          className={`grid place-items-center rounded-full bg-brass-300 text-ink-950 shadow-[0_6px_16px_-4px_rgba(0,0,0,.6)] ring-2 ring-white/80 transition-transform duration-200 group-hover:-translate-y-0.5 ${compact ? 'size-9' : 'size-10'}`}
+          className={`grid size-10 place-items-center rounded-[10px] bg-brass-400 text-ink-950 transition-[transform,opacity] duration-200 group-hover:-translate-y-0.5`}
           style={{ opacity: at ? 0.35 : 1 }}
         >
-          <Person size={compact ? 17 : 19} />
+          <Person size={20} />
         </span>
         {!compact && (
-          <span className="text-left leading-tight">
-            <span className="block text-[12.5px] font-semibold text-white">Walk through</span>
-            <span className="block text-[10.5px] text-white/55">Drag me into a room</span>
-          </span>
+          <span className="text-left text-[14px] leading-5">Drag into a room</span>
         )}
       </button>
       {at &&
@@ -106,14 +103,14 @@ export function Pegman({
               style={{ background: over !== null ? 'rgba(240,207,150,.55)' : 'rgba(0,0,0,.45)', filter: 'blur(1.5px)' }}
             />
             <span
-              className="absolute -top-[30px] left-0 grid size-11 -translate-x-1/2 place-items-center rounded-full bg-brass-300 text-ink-950 shadow-[0_14px_24px_-8px_rgba(0,0,0,.7)] ring-2 ring-white/90"
+              className="absolute -top-[30px] left-0 grid size-11 -translate-x-1/2 place-items-center rounded-[12px] bg-brass-400 text-ink-950 shadow-[0_14px_24px_-8px_rgba(0,0,0,.7)]"
               style={{ transform: `rotate(${tilt}deg)`, transformOrigin: '50% 0%', transition: 'transform .08s linear' }}
             >
               <Person size={22} />
             </span>
             {/* Over a room the room's own label says where you'll land. */}
             {over === null && (
-              <span className="glass-strong absolute top-[46px] left-0 -translate-x-1/2 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-white">
+              <span className="sheet sheet-still absolute top-[46px] left-0 -translate-x-1/2 rounded-[8px] px-2.5 py-1 text-[13px] whitespace-nowrap">
                 Drop in a room
               </span>
             )}

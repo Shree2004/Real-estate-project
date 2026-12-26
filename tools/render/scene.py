@@ -5,7 +5,8 @@ with daylight and its own lamps, and renders each room's doorway view as a parti
 panorama: the span the walkthrough lets you turn through, centred on the way into the room.
 The view through clear glass is left transparent: the walk-through fills it by floor (sky.py).
 
-The furnishing (bed linen, cushions, curtains, ceilings, pictures) is done by dress.py.
+The furnishing (bed linen, cushions, curtains, ceilings, pictures) is done by dress.py, and the
+photographic finish (surface variation, water, lens, bloom) by finish.py.
 
 Each room also gets a small all-round render from the same spot (<slug>.all.png), which the
 walk between rooms lays over the 3D home where the main render doesn't reach.
@@ -26,6 +27,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dress  # noqa: E402
+import finish  # noqa: E402
 import outside  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,9 +39,10 @@ EYE = 5.0 * FT
 # ---------------------------------------------------------------- arguments
 
 argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-# Defaults are the final quality; --lat must match RENDER_LAT in apps/web/src/features/unit/walk.ts.
+# Defaults are the final quality. How far each room reaches round, up and down comes with its view
+# (apps/web/src/features/unit/walk.ts: SPAN, LAT).
 # --keep 1 skips rooms already rendered at this size (to carry on after an interruption).
-opts = {"samples": 48, "ppd": 16.0, "save": None, "lat": 48.0, "keep": "0", "fill": "1", "fillppd": 4.0, "fillsamples": 24}
+opts = {"samples": 48, "ppd": 16.0, "save": None, "keep": "0", "fill": "1", "fillppd": 4.0, "fillsamples": 24}
 rest = []
 i = 0
 while i < len(argv):
@@ -54,7 +57,6 @@ TYPE = rest[0] if rest else "3bhk"
 ONLY = set(rest[1:])
 SAMPLES = int(opts["samples"])
 PPD = float(opts["ppd"])
-LAT = float(opts["lat"])
 KEEP = opts["keep"] not in ("0", "false", "no")
 FILL = opts["fill"] not in ("0", "false", "no")
 
@@ -513,7 +515,7 @@ def build_materials():
     W["rugVintage"] = rug("rugVintage", "#8a6656", "#cdbb9f", 0.75)
     W["rugNavy"] = rug("rugNavy", "#3a4560", "#c9bfa9", 0.75)
     W["spotRing"] = plain("spotRing", "#f4f2ee", 0.4)
-    W["cove"] = glow("cove", "#ffe3bd", float(opts.get("cove", 95)))
+    W["cove"] = glow("cove", "#ffe3bd", float(opts.get("cove", 38)))
     W["matte"] = plain("matte", "#f6f3ec", 0.9)
     for k, path in dress.pictures().items():
         a = M("art:" + k)
@@ -525,7 +527,9 @@ def build_materials():
     W["flame"] = glow("flame", "#ffb347", 8.0)
     W["led"] = glow("led", "#ffd9a6", 6.0)
     W["display"] = glow("display", "#6fd6b0", 1.5)
-    return {k: v.finish() if isinstance(v, M) else v for k, v in W.items()}
+    W = {k: v.finish() if isinstance(v, M) else v for k, v in W.items()}
+    finish.surfaces(W)
+    return W
 
 
 MATS = build_materials()
@@ -632,7 +636,7 @@ def light(kind, name, at, power, color, size=0.05, rot=None, spot=None):
 
 
 warm = srgb("#ffead2")
-DOWN = float(opts.get("down", 11))
+DOWN = float(opts.get("down", 6.5))
 
 
 def lamp(kind, name, at, power):
@@ -883,18 +887,43 @@ for it in data["items"]:
     place_model(model, spot, None, it["z"], turn=turn)
 
 dresser.furnish()
+finish.fruit()
+
+# ---------------------------------------------------------------- water, and the light it throws
+
+# A brass urli of floating marigolds: (room, where it stands, where its ripples come from and fall).
+URLI = {
+    "3bhk": [("living", (9.12, -2.08), (9.9, -2.3, 0.3), (8.54, -2.0, 1.5)), ("foyer", (10.74, -10.62), (11.5, -10.75, 0.3), (10.37, -10.55, 1.5))],
+    "2bhk": [("living", (7.5, -6.68), (8.3, -6.45, 0.3), (7.02, -6.6, 1.5))],
+}
+RIPPLE = float(opts.get("ripple", 3))
+for slug, at, start, wall in URLI.get(TYPE, []):
+    ri = next(i for i, r in enumerate(data["rooms"]) if r["slug"] == slug)
+    finish.urli(col_home, MATS, at)
+    finish.ripples(col_home, f"ripple:{ri}", start, wall, RIPPLE)
+# In the showers, off the wet floor onto the tiles behind.
+BACK = {"top": (0, 1), "bottom": (0, -1), "left": (-1, 0), "right": (1, 0)}
+for it in data["items"]:
+    if it["kind"] == "shower" and it["room"]:
+        n, half = BACK[it["back"]], min(it["size"]) / 2
+        x, y = it["centre"]
+        finish.ripples(col_home, f"ripple:{data['rooms'].index(it['room'])}", (x - n[0] * half * 0.95, y - n[1] * half * 0.95, 0.08), (x + n[0] * half, y + n[1] * half, 1.35), RIPPLE * 0.7, color="#eef5f4")
 
 # ---------------------------------------------------------------- daylight and render settings
 
 outside.sky_light(scene)
 cy = outside.cycles(scene, SAMPLES)
-cy.adaptive_threshold = float(opts.get("noise", 0.02))
+cy.adaptive_threshold = float(opts.get("noise", 0.014))
 cy.max_bounces = 8
 cy.diffuse_bounces = 4
 cy.glossy_bounces = 4
 cy.transmission_bounces = 8
 cy.transparent_max_bounces = 8
-cy.sample_clamp_indirect = 8.0
+cy.sample_clamp_indirect = 6.0
+try:
+    cy.denoising_prefilter = "ACCURATE"
+except Exception:
+    pass
 cy.caustics_reflective = False
 cy.caustics_refractive = False
 # What clear glass looks out on is left transparent (the walk-through fills it by floor).
@@ -903,7 +932,7 @@ cy.film_transparent_glass = True
 cy.film_transparent_roughness = 0.1
 outside.look(scene)
 # A photographer's exposure for the room; the views outside keep their own (sky.py).
-scene.view_settings.exposure = float(opts.get("exposure", 1.62))
+EXPOSURE = float(opts.get("exposure", 1.75))
 scene.view_settings.use_white_balance = True
 scene.view_settings.white_balance_temperature = float(opts.get("kelvin", 5600))
 scene.view_settings.white_balance_tint = 10
@@ -920,6 +949,8 @@ cd.clip_start = 0.05
 cam = bpy.data.objects.new("view", cd)
 scene.collection.objects.link(cam)
 scene.camera = cam
+finish.lens(cd, float(opts.get("focus", 3.2)), float(opts.get("fstop", 8)))
+finish.develop(scene, strength=float(opts.get("bloom", 0.1)))
 
 if opts["save"]:
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(opts["save"]))
@@ -954,9 +985,10 @@ def reach(room, m, d):
     return t
 
 
-SUN = float(opts.get("sun", 5.0))
-sun = light("SUN", "sun", (0, 0, 20), SUN, srgb("#fff0d9"))
-sun.data.angle = math.radians(0.9)
+SUN = float(opts.get("sun", 6.5))
+# Late afternoon: a low, wide sun through haze, warm but well short of orange.
+sun = light("SUN", "sun", (0, 0, 20), SUN, srgb(opts.get("suncolor", "#ffe0b8")))
+sun.data.angle = math.radians(float(opts.get("sunsize", 2.4)))
 portals = []
 
 
@@ -981,7 +1013,7 @@ def daylight(room):
         r = reach(source, m, d)
         if best is None or r > best[0]:
             best = (r, d)
-    el = math.radians(27 if kind == "slider" else 34)
+    el = math.radians(19 if kind == "slider" else 24)
     way = Vector((best[1][0] * math.cos(el), best[1][1] * math.cos(el), -math.sin(el)))
     sun.rotation_euler = way.to_track_quat("-Z", "Y").to_euler()
     for m, u, n, L, kind in ws:
@@ -1023,6 +1055,8 @@ for ob in col_home.objects:
         ri = int(n[5:].split("~")[0])
         if ob.type == "MESH" and "~led" not in n and "~on" not in n:
             continue
+    elif n.startswith("ripple:"):
+        ri = int(n[7:].split(".")[0])
     elif n.startswith("down_shell:"):
         ri = int(n[11:].split("_")[0])
     elif n.startswith(("bulb_item:", "flame_item:")):
@@ -1085,9 +1119,18 @@ for room in data["rooms"]:
     for ri, obs in lamps_in.items():
         for ob in obs:
             ob.hide_render = ri not in close
-    shoot(os.path.join(outdir, f"{room['slug']}.png"), v["span"], math.radians(LAT), PPD, SAMPLES)
+    # A room with no window of its own is lit by its lamps: turned up, and exposed for them.
+    dim = not windows_of(room)
+    for ob in lamps_in.get(data["rooms"].index(room), []):
+        if ob.type == "LIGHT" and "ripple" not in ob.name:
+            ob.data.energy *= 1.4 if dim else 1.0
+    scene.view_settings.exposure = EXPOSURE + (0.25 if dim else 0.0)
+    shoot(os.path.join(outdir, f"{room['slug']}.png"), v["span"], v["lat"], PPD, SAMPLES)
     if FILL:
         shoot(os.path.join(outdir, f"{room['slug']}.all.png"), 2 * math.pi, math.pi / 2, float(opts["fillppd"]), int(opts["fillsamples"]))
+    for ob in lamps_in.get(data["rooms"].index(room), []):
+        if ob.type == "LIGHT" and "ripple" not in ob.name:
+            ob.data.energy /= 1.4 if dim else 1.0
     for ob in hidden:
         ob.hide_render = False
 print("done", flush=True)

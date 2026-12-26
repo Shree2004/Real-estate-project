@@ -252,6 +252,11 @@ function assemble(l: UnitLayout) {
   // Which rooms each opening joins.
   const beside = l.openings.map((o) => spaces.map((r, i) => (edges(r.outline).some(([p, q]) => along(o, p, q)) ? i : -1)).filter((i) => i >= 0));
 
+  // Open passages that meet at an end are one open space: full height, with no post where they join.
+  const opens = l.openings.filter((o) => o.kind === 'open');
+  const meets = (o: Opening, [x, y]: Pt) => opens.some((q) => q !== o && [q.a, q.b].some(([u, v]) => Math.hypot(u - x, v - y) < 0.1));
+  const wide = (o: Opening) => Math.hypot(o.b[0] - o.a[0], o.b[1] - o.a[1]) >= 5.5 || meets(o, o.a) || meets(o, o.b);
+
   /** Window sill and head: higher in bathrooms and kitchens, and over a bed's headboard. */
   const sillOf = (o: Opening, oi: number): [number, number] => {
     const st = styles[beside[oi][0]] ?? 'hall';
@@ -265,9 +270,8 @@ function assemble(l: UnitLayout) {
     return behindBed ? [4.6, HEAD] : [2.25, HEAD];
   };
   const holeOf = (o: Opening, oi: number): [number, number] => {
-    const len = Math.hypot(o.b[0] - o.a[0], o.b[1] - o.a[1]);
     if (o.kind === 'door' || o.kind === 'entry') return [0, DOOR_H];
-    if (o.kind === 'open') return len >= 5.5 ? [0, CEIL] : [0, 7.5];
+    if (o.kind === 'open') return wide(o) ? [0, CEIL] : [0, 7.5];
     if (o.kind === 'slider') return [0, 7.5];
     return sillOf(o, oi);
   };
@@ -419,8 +423,11 @@ function assemble(l: UnitLayout) {
     }
     else if (o.kind === 'entry') door(kit, len, false);
     else if (o.kind === 'open') {
-      kit.box('paint', 0.03, 0, 0, 0.06, y1, 0.5);
-      kit.box('paint', len - 0.03, 0, 0, 0.06, y1, 0.5);
+      // A lining at each end that finishes against a wall.
+      for (const x of [0.03, len - 0.03]) {
+        const end = new THREE.Vector3(x < len / 2 ? 0 : len, 0, 0).applyMatrix4(m);
+        if (!meets(o, [end.x, end.z])) kit.box('paint', x, 0, 0, 0.06, y1, 0.5);
+      }
       if (y1 < CEIL) kit.box('paint', len / 2, y1 - 0.03, 0, len, 0.06, 0.5);
     } else if (o.kind === 'window') {
       windowFrame(kit, len, y0, y1, st === 'bath' || st === 'masterBath');

@@ -2,7 +2,7 @@
 The world outside the windows, shared by scene.py (which lights every room with it) and sky.py
 (which renders what the windows look out on, one view per floor band).
 
-Rooms are lit by a clear midday sky (Poly Haven's kloofendal_48d_partly_cloudy_puresky), its
+Rooms are lit by a hazy late-afternoon sky (Poly Haven's qwantani_late_afternoon_puresky), its
 lower half swapped for dim ground far below, as from a high floor. The renders leave the view
 through clear glass transparent; the walk-through fills it from sky.py's views by floor.
 """
@@ -14,10 +14,12 @@ import bpy
 HERE = os.path.dirname(os.path.abspath(__file__))
 HDRI = os.path.join(HERE, "cache", "ph", "hdri")
 
-SKY = "kloofendal_48d_partly_cloudy_puresky_4k.hdr"
-GARDEN = "pretoria_gardens_4k.hdr"
-# Both turned so the sun stands at a bearing of about 86° (east), 48–52° up.
-SKY_TURN = 142.0
+# Midday, for the towers by day (tower.py).
+DAY = "kloofendal_48d_partly_cloudy_puresky_4k.hdr"
+SKY = "qwantani_late_afternoon_puresky_4k.hdr"
+GARDEN = "ballawley_park_4k.hdr"
+# Both turned so the sun stands at a bearing of about 86° (east), 19° up.
+SKY_TURN = 140.0
 GARDEN_TURN = 140.0
 EXPOSURE = 1.1
 
@@ -36,9 +38,10 @@ def horizon(path):
     return tuple(float(c) for c in px[lo:hi, :, :3].reshape(-1, 3).mean(axis=0))
 
 
-def world(scene, name, turn, strength=1.0, ground=None):
+def world(scene, name, turn, strength=1.0, ground=None, most=None):
     """An HDRI sky turned `turn` degrees. With `ground` (linear RGB), everything below the
-    horizon is replaced by it, blended over the last degree."""
+    horizon is replaced by it, blended over the last degree. `most` caps its brightness, to leave
+    the sun itself to a lamp."""
     w = bpy.data.worlds.new(name)
     scene.world = w
     w.use_nodes = True
@@ -54,6 +57,12 @@ def world(scene, name, turn, strength=1.0, ground=None):
     nt.links.new(tc.outputs["Generated"], mp.inputs["Vector"])
     nt.links.new(mp.outputs[0], env.inputs["Vector"])
     col = env.outputs[0]
+    if most:
+        cap = nt.nodes.new("ShaderNodeVectorMath")
+        cap.operation = "MINIMUM"
+        cap.inputs[1].default_value = (most, most, most)
+        nt.links.new(col, cap.inputs[0])
+        col = cap.outputs[0]
     if ground is not None:
         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
         nt.links.new(tc.outputs["Generated"], sep.inputs[0])
@@ -79,7 +88,7 @@ def sky_light(scene):
     the horizon, a little green)."""
     hz = horizon(os.path.join(HDRI, SKY))
     ground = (hz[0] * 0.17, hz[1] * 0.19, hz[2] * 0.15)
-    return world(scene, SKY, SKY_TURN, 1.0, ground)
+    return world(scene, SKY, SKY_TURN, 1.0, ground, most=30.0)
 
 
 def look(scene):

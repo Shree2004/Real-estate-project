@@ -1,17 +1,14 @@
 import { Link } from 'react-router-dom';
+import { QUIET } from '../components/controls';
 
 /** Placeholder until Step 7 (admin panel). Loaded lazily at /admin. */
 export default function AdminApp() {
   return (
     <div className="grid min-h-full place-items-center bg-ink-950 p-8">
-      <div className="glass max-w-md p-9">
-        <p className="eyebrow">Admin</p>
-        <h1 className="mt-3 font-display text-3xl font-light">Admin panel</h1>
-        <p className="mt-3 text-sm text-mist-300">
-          Customers, projects, tower setup, floor plates, unit types, inventory and leads will live
-          here (Step 7).
-        </p>
-        <Link to="/" className="link-rule mt-8 flex-row-reverse">
+      <div className="sheet max-w-md rounded-[20px] p-8">
+        <h1 className="font-display text-[28px] leading-9">Admin panel</h1>
+        <p className="mt-3 text-[15px] leading-6 text-(--s-ink2)">Floors, homes, prices, availability and enquiries will be kept here</p>
+        <Link to="/" className={`${QUIET} mt-6 bg-(--s-raise)`}>
           Back to the site
         </Link>
       </div>

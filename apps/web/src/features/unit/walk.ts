@@ -45,6 +45,8 @@ const segDist = ([px, py]: Pt, [ax, ay]: Pt, [bx, by]: Pt) => {
 const TALL = new Set(['wardrobe', 'crockery', 'fridge', 'appliance', 'tallCabinet', 'plantTall', 'shower']);
 
 const mid = (o: Opening): Pt => [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2];
+/** Rooms you pass through on the way to others. */
+export const PASSAGE = /hall|passage/i;
 const width = (o: Opening) => Math.hypot(o.b[0] - o.a[0], o.b[1] - o.a[1]);
 
 /** The rooms (index into rooms then outdoor) on each side of an opening; −1 for outside the home. */
@@ -138,15 +140,27 @@ export interface DoorView {
   span: number;
   /** Which way to face on arriving (within the span): into the room, or for a passage, on into the home. */
   look: number;
+  /** How far the view reaches above and below eye level (radians). */
+  lat: number;
+  /** A room of a few steps across (toilets, utility, kitchen, foyer): seen wider, and nearly to your feet. */
+  small: boolean;
 }
 
 const views = new WeakMap<UnitLayout, DoorView[]>();
-/** How far round you can turn in every room: 320°, all but the doorway at your back. */
-const SPAN = (320 * Math.PI) / 180;
+/** How far round you can turn in every room: 340°, all but a sliver of the doorway at your back. */
+const SPAN = (340 * Math.PI) / 180;
+/** Rooms under this many square feet are small: everything in them is close by, much of it below eye level. */
+const SMALL = 90;
+/** How far up and down the renders reach: nearly floor to ceiling in small rooms. */
+const LAT = { small: (80 * Math.PI) / 180, large: (58 * Math.PI) / 180 };
+/** About as much as a screen shows at once, side to side, in a small room. */
+const GLANCE = (100 * Math.PI) / 180;
+
+const areaOf = (outline: Pt[]) => Math.abs(outline.reduce((s, [x, y], i) => s + x * outline[(i + 1) % outline.length][1] - outline[(i + 1) % outline.length][0] * y, 0)) / 2;
 
 /**
  * Each room as you'd first see it: standing just inside the door you come in by on the way
- * from the front door, looking into the room, with all but the 40° at your back in view.
+ * from the front door, looking into the room, with all but the 20° at your back in view.
  */
 export function doorViews(layout: UnitLayout): DoorView[] {
   const known = views.get(layout);
@@ -178,8 +192,10 @@ export function doorViews(layout: UnitLayout): DoorView[] {
     const p = parent.get(ri) ?? (entry ? { from: -1, via: entry } : null);
     const B = bounds(room.outline);
     const centre = innerPoint(room.outline);
+    const small = areaOf(room.outline) < SMALL;
+    const lat = small ? LAT.small : LAT.large;
     if (!p) {
-      out[ri] = { from: -1, via: layout.openings[0], at: centre, yaw: 0, span: SPAN, look: 0 };
+      out[ri] = { from: -1, via: layout.openings[0], at: centre, yaw: 0, span: SPAN, look: 0, lat, small };
       return;
     }
     const m = mid(p.via);
@@ -271,10 +287,42 @@ export function doorViews(layout: UnitLayout): DoorView[] {
           at = q;
         }
       }
-    const yaw = yawAt(at);
-    // A foyer or hall is best seen looking on through its widest open way into the home.
+    let yaw = yawAt(at);
     let look = yaw;
-    if (/foyer|hall|passage|lobby/i.test(room.name)) {
+    if (PASSAGE.test(room.name)) {
+      // A hall is for passing through: stand where its ways cross, with the most doorways in
+      // sight, clear of the walls. Not at its edge, where arriving feels like leaving again.
+      const doors = layout.openings.filter((o) => (o.kind === 'door' || o.kind === 'open') && sidesOf(layout, o).includes(ri));
+      const sees = (q: Pt, o: Opening) => !walls.some(([c, d]) => segDist(mid(o), c, d) > 0.05 && crosses(q, mid(o), c, d));
+      best = -Infinity;
+      for (let x = B.x + 1; x < B.x + B.w; x += 0.5)
+        for (let y = B.y + 1; y < B.y + B.h; y += 0.5) {
+          const q: Pt = [x, y];
+          const c = clear(q);
+          if (c < 0.6) continue;
+          let open = 0;
+          for (let i = 0; i < 32; i++) open += 1 - Math.exp(-reach(q, (i / 32) * 2 * Math.PI) / 5);
+          const score = doors.filter((o) => sees(q, o)).length + (open / 32) * 6 + Math.min(c, 1.6);
+          if (score > best) {
+            best = score;
+            at = q;
+          }
+        }
+      // Face down its longest run, away from the way you came in.
+      const back = bearing(at, m);
+      let far = -Infinity;
+      for (let i = 0; i < 72; i++) {
+        const t = (i / 72) * 2 * Math.PI;
+        const run = Math.min(reach(at, t - 0.05), reach(at, t), reach(at, t + 0.05)) - (Math.abs(angleDiff(t, back)) < 1.2 ? 20 : 0);
+        if (run > far + 0.01) {
+          far = run;
+          yaw = t;
+        }
+      }
+      yaw = angleDiff(yaw, 0);
+      look = yaw;
+    } else if (/foyer|lobby/i.test(room.name)) {
+      // A foyer is best seen looking on through its widest open way into the home.
       const on = layout.openings
         .filter((o) => o.kind === 'open' && o !== p.via && sidesOf(layout, o).includes(ri))
         .sort((q, r) => width(r) - width(q))[0];
@@ -285,17 +333,68 @@ export function doorViews(layout: UnitLayout): DoorView[] {
         const lim = span / 2 - 0.3;
         look = yaw + Math.max(-lim, Math.min(lim, off));
       }
+    } else if (small && things.length) {
+      // A small room is all about what stands in it. Stand where the most of it is in sight, not
+      // right on top of any of it, and near enough one way to take in at a glance; then face it.
+      const inside = (q: Pt, f: (typeof things)[number]) => q[0] > f.x && q[0] < f.x + f.w && q[1] > f.y && q[1] < f.y + f.d;
+      const seen = (q: Pt, f: (typeof things)[number]) => {
+        let n = 0;
+        for (const [u, v] of [[0.5, 0.5], [0.12, 0.12], [0.88, 0.12], [0.12, 0.88], [0.88, 0.88]]) {
+          const t: Pt = [f.x + f.w * u, f.y + f.d * v];
+          let free = true;
+          // (A shower's glass hides nothing.)
+          for (let i = 1; i < 24 && free; i++) {
+            const s: Pt = [q[0] + ((t[0] - q[0]) * i) / 24, q[1] + ((t[1] - q[1]) * i) / 24];
+            free = !blocks.some((b) => b !== f && b.kind !== 'shower' && inside(s, b));
+          }
+          if (free) n++;
+        }
+        return n / 5;
+      };
+      /** The narrowest sweep that takes in everything: its middle, and how wide it is. */
+      const sweep = (q: Pt): [number, number] => {
+        const t = things.map((f) => bearing(q, [f.x + f.w / 2, f.y + f.d / 2])).sort((c, d) => c - d);
+        let gap = -1;
+        let from = 0;
+        t.forEach((b, i) => {
+          const g = i + 1 < t.length ? t[i + 1] - b : t[0] + 2 * Math.PI - b;
+          if (g > gap) {
+            gap = g;
+            from = i + 1 < t.length ? t[i + 1] : t[0];
+          }
+        });
+        const wideBy = 2 * Math.PI - gap;
+        return [angleDiff(from + wideBy / 2, 0), wideBy];
+      };
+      best = -Infinity;
+      for (let x = B.x + 0.75; x < B.x + B.w; x += 0.25)
+        for (let y = B.y + 0.75; y < B.y + B.h; y += 0.25) {
+          const q: Pt = [x, y];
+          if (!contains(room.outline, q)) continue;
+          const wall = Math.min(...walls.map(([c, d]) => segDist(q, c, d)));
+          let near = 9;
+          let sum = 0;
+          for (const f of things) {
+            const d = Math.hypot(Math.max(f.x - x, 0, x - f.x - f.w), Math.max(f.y - y, 0, y - f.y - f.d));
+            near = Math.min(near, d);
+            sum += seen(q, f) * (1 - Math.exp(-((d / 2) ** 2)));
+          }
+          if (wall < 1 || near < 0.9) continue;
+          const score = (sum / things.length) * 10 + view(q) * 4 - Math.max(0, sweep(q)[1] - GLANCE) * 2 - Math.hypot(x - m[0], y - m[1]) * 0.12;
+          if (score > best) {
+            best = score;
+            at = q;
+          }
+        }
+      yaw = look = sweep(at)[0];
     }
-    out[ri] = { from: p.from, via: p.via, at, yaw, span, look };
+    out[ri] = { from: p.from, via: p.via, at, yaw, span, look, lat, small };
   });
   views.set(layout, out);
   return out;
 }
 
 // ---------------------------------------------------------------- the renders
-
-/** How far the renders reach above and below eye level (tools/render: --lat 48). */
-export const RENDER_LAT = (48 * Math.PI) / 180;
 
 export interface RoomShot {
   /** The room's render: a partial equirectangular panorama from its doorway, clear glass left transparent. */
@@ -310,6 +409,8 @@ export interface RoomShot {
   lat: number;
   /** Which way to face on arriving. */
   look: number;
+  /** A small room: shown wider, and looking a little further down. */
+  small: boolean;
   /** The room you come in from (−1: the front door). */
   from: number;
   /** The home is placed mirror-wise: show the render flipped left to right. */
@@ -332,8 +433,9 @@ export function roomShots(drawn: UnitLayout, set: string, mx: boolean, my: boole
     at: [mx ? W - v.at[0] : v.at[0], my ? H - v.at[1] : v.at[1]],
     yaw: turn(v.yaw),
     span: v.span,
-    lat: RENDER_LAT,
+    lat: v.lat,
     look: turn(v.look),
+    small: v.small,
     from: v.from,
     flip: mx !== my,
   }));

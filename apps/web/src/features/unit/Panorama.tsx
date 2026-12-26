@@ -9,7 +9,7 @@ import { angleDiff, bearing, exitsOf, sightOf, type Exit, type RoomShot } from '
 
 /**
  * S4 — standing in a room. Each room is a photoreal render from just inside its door, made
- * offline from the plan (tools/render), reaching 320° round: all but the doorway at your back.
+ * offline from the plan (tools/render), reaching 340° round: all but a sliver of the doorway at your back.
  * Drag to look round within it. A doorway walks you on to the next room: you turn to it and
  * walk through, the home in true depth around you (stroll.ts), and arrive on the next room's
  * render. Clear windows look out on the view from this home's floor.
@@ -39,8 +39,8 @@ export interface PanoramaProps {
 }
 
 const still = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-/** How many of the next rooms' renders wait on the GPU: phones have little to spare, and a hall can have eight rooms off it. */
-const AHEAD = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches ? 3 : Infinity;
+/** How many of the next rooms' renders wait on the GPU (up to 75 MB each, and a hall can have eight rooms off it); the rest wait as files. */
+const AHEAD = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches ? 2 : 4;
 const rad = THREE.MathUtils.degToRad;
 const clamp = THREE.MathUtils.clamp;
 const FOV_MIN = rad(30);
@@ -49,34 +49,63 @@ const FOV_MAX = rad(88);
 const EDGE = rad(1.5);
 /** A touch below level: a little more floor and furniture, a little less ceiling. */
 const PITCH0 = -0.05;
+/** In a small room most things stand below eye level, and close: look further down, and take in more at once. */
+const pitchIn = (shot: RoomShot | null | undefined) => (shot?.small ? -0.17 : PITCH0);
+const fovIn = (shot: RoomShot | null | undefined, base: number) => (shot?.small ? base + rad(11) : base);
 /** Doorway markers float about waist height (eye height is 5 ft). */
 const MARK_Y = -1.7;
 
 // ---------------------------------------------------------------- the renders
 
-const loader = new THREE.TextureLoader();
 const cache = new Map<string, Promise<THREE.Texture>>();
+
+/** Set by the scene: the hand is on the picture, or the camera is moving. */
+const moving = { until: 0 };
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Renders fetched ahead of need go on the GPU one at a time, in a quiet moment, so looking round never stutters. */
+let line: Promise<unknown> = Promise.resolve();
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+  const p = line.then(async () => {
+    while (performance.now() < moving.until) await pause(120);
+    return job();
+  });
+  line = p.then(() => pause(60), () => {});
+  return p;
+}
+
+/** Fetched and unpacked off the main thread; upright and premultiplied, as WebGL wants it. */
+async function unpack(url: string): Promise<ImageBitmap> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  return createImageBitmap(await res.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' });
+}
 
 /**
  * A render as a texture, drawn exactly as rendered (the shaders pass its colours straight out).
  * Transparent parts (the view through clear glass) are premultiplied, so they blend cleanly.
  */
-function loadRender(url: string, gl: THREE.WebGLRenderer, mips = true): Promise<THREE.Texture> {
+function loadRender(url: string, gl: THREE.WebGLRenderer, mips = true, ahead = false): Promise<THREE.Texture> {
   let p = cache.get(url);
   if (!p) {
-    p = loader.loadAsync(url).then((t) => {
+    const make = async () => {
+      const t = new THREE.Texture(await unpack(url));
       t.colorSpace = THREE.NoColorSpace;
-      t.premultiplyAlpha = true;
+      // (Turned and premultiplied already.)
+      t.flipY = false;
       t.magFilter = THREE.LinearFilter;
       t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
       t.generateMipmaps = mips;
       t.anisotropy = gl.capabilities.getMaxAnisotropy();
       t.wrapS = mips ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
       t.wrapT = THREE.ClampToEdgeWrapping;
-      // Upload now, so a walk never waits on it.
+      // Upload now, so a walk never waits on it; the unpacked copy can go once it's there.
+      while (ahead && performance.now() < moving.until) await pause(120);
+      t.needsUpdate = true;
       gl.initTexture(t);
       return t;
-    });
+    };
+    p = ahead ? inTurn(make) : make();
     cache.set(url, p);
     p.catch(() => cache.delete(url));
   }
@@ -88,7 +117,10 @@ function keepOnly(urls: Set<string>, keep: string) {
   for (const [url, p] of cache)
     if (!urls.has(url) && url !== keep) {
       cache.delete(url);
-      void p.then((t) => t.dispose()).catch(() => {});
+      void p.then((t) => {
+        t.dispose();
+        (t.image as ImageBitmap).close();
+      }).catch(() => {});
     }
 }
 
@@ -237,6 +269,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
   const tweens = useRef<Tween[]>([]);
   const walking = useRef<Walking | null>(null);
   const lastHeading = useRef(NaN);
+  const held = useRef(false);
   const quad = useRef<THREE.Mesh>(null);
   const blank = useMemo(() => {
     const t = new THREE.DataTexture(new Uint8Array([11, 17, 32, 255]), 1, 1);
@@ -308,6 +341,21 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     return m;
   };
 
+  /**
+   * Gets the 3D home's shaders compiled before the first walk: linked in the background, then drawn
+   * once under the picture (the next frame's own drawing covers it).
+   */
+  const warmth = useRef<'cold' | 'ready' | 'warm'>('cold');
+  const warm = () => {
+    if (warmth.current !== 'cold') return;
+    const { shown } = ensureHome();
+    void Promise.all([gl.compileAsync(shown, cam, scene), gl.compileAsync(dome, cam, scene)])
+      .then(() => {
+        if (warmth.current === 'cold') warmth.current = 'ready';
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     scene.add(dome);
     return () => {
@@ -352,6 +400,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     const down = (e: PointerEvent) => {
       el.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      held.current = true;
       spin.current.yaw = spin.current.pitch = 0;
       el.style.cursor = 'grabbing';
       if (pts.size === 2) {
@@ -386,7 +435,10 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     const up = (e: PointerEvent) => {
       pts.delete(e.pointerId);
       pinch = 0;
-      if (!pts.size) el.style.cursor = 'grab';
+      if (!pts.size) {
+        el.style.cursor = 'grab';
+        held.current = false;
+      }
       if (performance.now() - lastT > 80) spin.current.yaw = spin.current.pitch = 0;
     };
     const wheel = (e: WheelEvent) => {
@@ -425,7 +477,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     a.shot = shots[to];
     a.tex = w.main.get(to) ?? null;
     a.fill = w.fill.get(to) ?? null;
-    a.cam = { yaw: w.plan.endYaw, pitch: PITCH0, fov: base };
+    a.cam = { yaw: w.plan.endYaw, pitch: pitchIn(a.shot), fov: fovIn(a.shot, base) };
     fit(a.cam, a.shot, aspectRef.current);
     mixB.current = 0;
     if (home.current) home.current.shown.visible = false;
@@ -461,13 +513,13 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
         const s = shots[e.to];
         if (!s) return;
         near.add(s.fill);
-        void loadRender(s.fill, gl, false).catch(() => {});
+        void loadRender(s.fill, gl, false, true).catch(() => {});
         if (i < AHEAD) {
           near.add(s.url);
-          void loadRender(s.url, gl).catch(() => {});
+          void loadRender(s.url, gl, true, true).catch(() => {});
         } else {
-          // Just downloaded, ready to load in a moment.
-          new Image().src = s.url;
+          // Just downloaded, ready to unpack in a moment.
+          void fetch(s.url, { priority: 'low' }).then((r) => r.blob()).catch(() => {});
         }
       });
       keepOnly(near, outside);
@@ -476,8 +528,17 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
           m.dispose();
           maps.current.delete(r);
         }
-      // Have the 3D home ready for the first walk.
-      if (!still) setTimeout(() => !dead && ensureHome(), 400);
+      // Have the 3D home ready for the next walk, a step at a time in quiet moments: built, drawn
+      // once out of sight (so its shaders are compiled), and measured from here and the rooms next door.
+      if (!still) {
+        const steps = [ensureHome, warm, ...[room, ...exits.slice(0, AHEAD).map((e) => e.to)].map((r) => () => shots[r] && mapOf(r))];
+        const next = () => {
+          if (dead) return;
+          if (performance.now() >= moving.until) steps.shift()!();
+          if (steps.length) setTimeout(next, 90);
+        };
+        setTimeout(next, 300);
+      }
     };
     const arrive = (c: Cam) => fit(c, next, aspectRef.current);
     const first = !a.shot;
@@ -491,7 +552,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
           a.shot = next;
           a.tex = t;
           a.fill = f;
-          a.cam = { yaw: next.look, pitch: PITCH0, fov: base };
+          a.cam = { yaw: next.look, pitch: pitchIn(next), fov: fovIn(next, base) };
           arrive(a.cam);
           mixB.current = 0;
           settle();
@@ -505,7 +566,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
 
     // Walk there, through the doorways, in the 3D home (unless picked on the plan: then straight there).
     const from = a.room;
-    const plan = direct ? null : planWalk(layout, shots, from, room, a.cam.yaw, hfovOf(base, aspectRef.current));
+    const plan = direct ? null : planWalk(layout, shots, from, room, a.cam.yaw, hfovOf(fovIn(next, base), aspectRef.current));
     if (plan) {
       const loads = plan.rooms.map((r) =>
         Promise.all([loadRender(shots[r].url, gl), loadRender(shots[r].fill, gl, false).catch(() => blank)]).then(([m, f]) => [r, m, f] as const),
@@ -563,12 +624,13 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
         if (dead) return;
         const b = B.current;
         const f0 = a.cam.fov;
-        const fb = base * (lean ? 0.74 : 0.9);
+        const full = fovIn(next, base);
+        const fb = full * (lean ? 0.74 : 0.9);
         b.room = room;
         b.shot = next;
         b.tex = t;
         b.fill = f;
-        b.cam = { yaw: next.look, pitch: PITCH0, fov: fb };
+        b.cam = { yaw: next.look, pitch: pitchIn(next), fov: fb };
         arrive(b.cam);
         const fb0 = b.cam.fov;
         const dur = lean ? 1150 : 700;
@@ -577,11 +639,11 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
           dur,
           step: (k) => {
             if (lean) a.cam.fov = f0 * (1 - 0.36 * easeIn(Math.min(1, k / 0.8)));
-            b.cam.fov = fb0 + (base - fb0) * easeOut(smooth(k, lean ? 0.3 : 0, 1));
+            b.cam.fov = fb0 + (full - fb0) * easeOut(smooth(k, lean ? 0.3 : 0, 1));
             mixB.current = lean ? smooth(k, 0.28, 0.78) : easeInOut(k);
           },
           done: () => {
-            Object.assign(a, b, { cam: { ...b.cam, fov: base } });
+            Object.assign(a, b, { cam: { ...b.cam, fov: full } });
             arrive(a.cam);
             b.shot = null;
             mixB.current = 0;
@@ -600,7 +662,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
   useEffect(() => {
     const a = A.current;
     if (a.shot && !tweens.current.length && !walking.current) {
-      a.cam.fov = base;
+      a.cam.fov = fovIn(a.shot, base);
       fit(a.cam, a.shot, aspect);
     }
   }, [base, aspect]);
@@ -614,6 +676,8 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
 
   useFrame(() => {
     const now = performance.now();
+    const turning = Math.abs(spin.current.yaw) + Math.abs(spin.current.pitch) > 2e-4;
+    if (turning || held.current || walking.current || tweens.current.length) moving.until = now + 250;
 
     // ---- walking between rooms
     const w = walking.current;
@@ -634,8 +698,10 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
       put(w.plan.rooms[p.leg], 'texA', 'fillA', 'depA', 'capA', 'imgA');
       put(w.plan.rooms[p.leg + 1], 'texB', 'fillB', 'depB', 'capB', 'imgB');
       u.mixB.value = p.mix;
-      const pitch = w.from.pitch + (PITCH0 - w.from.pitch) * smooth(p.k, 0, 0.3);
-      const fov = w.from.fov + (base - w.from.fov) * smooth(p.k, 0, 0.45);
+      const goal = shots[w.plan.rooms[w.plan.rooms.length - 1]];
+      const level = w.from.pitch + (PITCH0 - w.from.pitch) * smooth(p.k, 0, 0.3);
+      const pitch = level + (pitchIn(goal) - level) * smooth(p.k, 0.55, 1);
+      const fov = w.from.fov + (fovIn(goal, base) - w.from.fov) * smooth(p.k, 0, 0.8);
       cam.position.set(p.x, p.y, p.z);
       cam.rotation.set(pitch, -p.yaw, p.roll, 'YXZ');
       cam.fov = THREE.MathUtils.radToDeg(fov);
@@ -661,6 +727,12 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
         list.splice(i--, 1);
         t.done?.();
       }
+    }
+    if (warmth.current === 'ready' && home.current && now > moving.until) {
+      warmth.current = 'warm';
+      home.current.shown.visible = dome.visible = true;
+      gl.render(scene, cam);
+      home.current.shown.visible = dome.visible = false;
     }
     const a = A.current;
     const b = B.current;
@@ -711,18 +783,16 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
 
 function Mark({ exit, onGo, live }: { exit: Exit; onGo: (e: Exit) => void; live: boolean }) {
   return (
-    <button onClick={() => onGo(exit)} className={`${live ? 'pointer-events-auto' : ''} group flex flex-col items-center gap-1.5 outline-none`} aria-label={`Walk to the ${exit.label}`}>
+    <button onClick={() => onGo(exit)} className={`${live ? 'pointer-events-auto' : ''} group flex flex-col items-center gap-2 outline-none`} aria-label={`Walk to the ${exit.label}`}>
       <span className="relative grid size-11 place-items-center">
-        <span className="absolute inset-0 animate-[mark_2.4s_ease-out_infinite] rounded-full motion-reduce:animate-none border border-white/60" />
-        <span className="grid size-11 place-items-center rounded-full border border-white/55 bg-black/30 text-white shadow-[0_6px_24px_rgba(0,0,0,.35)] backdrop-blur-md transition-all duration-200 group-hover:scale-110 group-hover:border-brass-300 group-hover:bg-brass-300 group-hover:text-ink-950 group-focus-visible:scale-110 group-focus-visible:bg-brass-300 group-focus-visible:text-ink-950">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-            <path d="M3 10.5 8 5.5l5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <span className="absolute inset-0 animate-[mark_2.4s_ease-out_infinite] rounded-full border border-white/60 motion-reduce:animate-none" />
+        <span className="grid size-11 place-items-center rounded-full border border-white/60 bg-ink-950/60 text-white transition-[background-color,color,border-color] duration-150 group-hover:border-brass-300 group-hover:bg-brass-300 group-hover:text-ink-950 group-focus-visible:bg-brass-300 group-focus-visible:text-ink-950">
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
+            <path d="M4 11.5 9 6.5l5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </span>
       </span>
-      <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-white shadow-lg backdrop-blur-md transition-colors group-hover:bg-brass-300 group-hover:text-ink-950">
-        {exit.label}
-      </span>
+      <span className="rounded-[8px] bg-ink-950/75 px-2.5 py-1 text-[13px] leading-4 font-medium whitespace-nowrap text-white transition-colors duration-150 group-hover:bg-brass-300 group-hover:text-ink-950">{exit.label}</span>
     </button>
   );
 }
@@ -789,21 +859,17 @@ function Panorama(props: PanoramaProps) {
             </div>
           ))}
         {aside.length > 0 && (
-          <div className="absolute top-1/2 left-4 flex -translate-y-1/2 flex-col items-start gap-2 md:left-5">
+          <div className="absolute top-1/2 left-4 flex -translate-y-1/2 flex-col items-start gap-2">
             {aside.map((e) => {
               const back = e.to === shot?.from;
               return (
                 <button
                   key={e.to}
                   onClick={() => go(e)}
-                  className={`${on ? 'pointer-events-auto' : ''} glass flex h-9 items-center gap-2 rounded-full pr-3.5 pl-2.5 text-[12px] font-semibold text-white transition-colors hover:text-brass-300`}
+                  className={`${on ? 'pointer-events-auto' : ''} sheet sheet-still flex h-10 items-center gap-2 rounded-[10px] pr-4 pl-3 text-[14px] font-medium transition-colors duration-150 hover:text-(--s-accent)`}
                 >
-                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-                    {back ? (
-                      <path d="M5.5 3 2 6.5 5.5 10M2.5 6.5h6a3.5 3.5 0 0 1 0 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    ) : (
-                      <path d="M2.5 7h8.5M7.5 3.5 11 7l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    )}
+                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d={back ? 'M7 4.5 3.5 8 7 11.5M4 8h6.5a3.5 3.5 0 0 1 0 7' : 'M3.5 9h11M10 4.5 14.5 9 10 13.5'} />
                   </svg>
                   {back ? `Back to ${e.label.toLowerCase()}` : e.label}
                 </button>
@@ -814,15 +880,15 @@ function Panorama(props: PanoramaProps) {
       </div>
       {!ready && !failed && (
         <div className="absolute inset-0 grid place-items-center">
-          <div className="flex items-center gap-3 text-[12px] text-white/60">
+          <div className="flex items-center gap-3 text-[14px] text-white/75">
             <span className="size-4 animate-spin rounded-full border-2 border-white/20 border-t-brass-300" />
-            Stepping inside…
+            Stepping inside
           </div>
         </div>
       )}
       {failed && (
         <div className="absolute inset-0 grid place-items-center">
-          <p className="glass rounded-xl px-4 py-3 text-[12.5px] text-white/80">This room's view couldn't be loaded. Try another room.</p>
+          <p className="sheet sheet-still rounded-[12px] px-4 py-3 text-[14px]">This room&rsquo;s view didn&rsquo;t load. Try another room</p>
         </div>
       )}
     </div>

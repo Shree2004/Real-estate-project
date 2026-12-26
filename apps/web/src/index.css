@@ -1,12 +1,11 @@
 @import 'tailwindcss';
-@import '@fontsource/prata';
-@import '@fontsource-variable/karla';
-@import '@fontsource-variable/karla/wght-italic.css';
+@import '@fontsource-variable/newsreader/opsz.css';
+@import '@fontsource-variable/albert-sans';
 
 /* Design tokens — original identity for the platform demo. */
 @theme {
-  --font-display: 'Prata', ui-serif, Georgia, serif;
-  --font-sans: 'Karla Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Newsreader Variable', ui-serif, Georgia, serif;
+  --font-sans: 'Albert Sans Variable', ui-sans-serif, system-ui, sans-serif;
 
   --color-paper: #ffffff;
   --color-ink-950: #0e1014;
@@ -31,6 +30,9 @@
 }
 
 @layer base {
+  html {
+    color-scheme: dark;
+  }
   html,
   body,
   #root {
@@ -47,137 +49,59 @@
   }
 }
 
+/* Laptops with little height: the sheet closes up. */
+@custom-variant short (@media (max-height: 859px));
+
 @layer components {
-  /* A slim, quiet scrollbar for panels. */
-  .scroll-thin {
+  /*
+   * The sheet: dark glass that carries the words beside the picture. What lies behind is dimmed
+   * as well as blurred, so its colours still come through and the text stays readable over a
+   * bright sky. Everything on it takes its colours from here.
+   */
+  .sheet {
+    --s-bg: #10141d;
+    --s-raise: rgb(255 255 255 / 0.08);
+    --s-pick: rgb(255 255 255 / 0.17);
+    --s-line: rgb(255 255 255 / 0.15);
+    --s-ink: #f6f3ec;
+    --s-ink2: #cfd3dc;
+    --s-mute: #aab0be;
+    --s-accent: #f0cf96;
+    --s-act: #e3b873;
+    --s-open: #86dfbb;
+    background: linear-gradient(165deg, rgb(20 26 40 / 0.6), rgb(11 14 21 / 0.68));
+    backdrop-filter: blur(28px) saturate(150%) brightness(0.6);
+    -webkit-backdrop-filter: blur(28px) saturate(150%) brightness(0.6);
+    border: 1px solid rgb(255 255 255 / 0.14);
+    box-shadow:
+      0 24px 60px -24px rgb(0 0 0 / 0.6),
+      inset 0 1px 0 rgb(255 255 255 / 0.1);
+    color: var(--s-ink);
+  }
+  /* Over a picture that moves all the time, blurring what's behind costs too much: plain dark glass. */
+  .sheet-still {
+    background: rgb(15 19 28 / 0.8);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .sheet :focus-visible {
+    outline: 2px solid var(--s-accent);
+    outline-offset: 2px;
+  }
+  .scroll-sheet {
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    scrollbar-color: var(--s-line) transparent;
   }
-  .scroll-thin::-webkit-scrollbar {
-    width: 6px;
-  }
-  .scroll-thin::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.22);
-    border-radius: 6px;
-  }
-  .scroll-thin::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  /* Frosted glass for controls floating over the photo. */
-  .glass {
-    background: linear-gradient(
-      155deg,
-      color-mix(in oklab, var(--color-ink-800) 55%, transparent),
-      color-mix(in oklab, var(--color-ink-950) 40%, transparent)
-    );
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
-    border: 1px solid rgb(255 255 255 / 0.12);
-    box-shadow:
-      0 20px 50px -20px rgb(0 0 0 / 0.5),
-      inset 0 1px 0 rgb(255 255 255 / 0.08);
-  }
-  /* Denser glass for panels that carry reading text over a bright photo. */
-  .glass-strong {
-    background: linear-gradient(
-      160deg,
-      color-mix(in oklab, var(--color-ink-800) 84%, transparent),
-      color-mix(in oklab, var(--color-ink-950) 80%, transparent)
-    );
-    backdrop-filter: blur(26px) saturate(150%);
-    -webkit-backdrop-filter: blur(26px) saturate(150%);
-    border: 1px solid rgb(255 255 255 / 0.12);
-    box-shadow:
-      0 24px 60px -24px rgb(0 0 0 / 0.65),
-      inset 0 1px 0 rgb(255 255 255 / 0.07);
-  }
-  .eyebrow {
-    font-size: 0.64rem;
-    letter-spacing: 0.32em;
-    text-transform: uppercase;
-    font-weight: 500;
-    color: var(--color-mist-500);
-  }
-
-  /* Buttons: square, hairline, small tracked capitals. */
-  .btn {
-    position: relative;
-    isolation: isolate;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.9rem;
-    overflow: hidden;
-    padding: 0.85rem 1.5rem;
-    font-size: 0.66rem;
-    font-weight: 600;
-    letter-spacing: 0.28em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    transition: color 0.45s var(--ease-out-soft), border-color 0.45s var(--ease-out-soft);
-  }
-  .btn::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    transform: scaleX(0);
-    transform-origin: right;
-    transition: transform 0.55s var(--ease-out-soft);
-  }
-  .btn:hover::before,
-  .btn:focus-visible::before {
-    transform: scaleX(1);
-    transform-origin: left;
-  }
-  /* Outline: fills with champagne on hover. */
-  .btn-line {
-    color: var(--color-mist-100);
-    border: 1px solid rgb(228 210 178 / 0.55);
-  }
-  .btn-line::before {
-    background: var(--color-brass-300);
-  }
-  .btn-line:hover,
-  .btn-line:focus-visible {
-    color: var(--color-ink-950);
-    border-color: var(--color-brass-300);
-  }
-  /* Solid: ivory that turns champagne on hover. */
-  .btn-solid {
-    color: var(--color-ink-950);
-    background: var(--color-mist-100);
-  }
-  .btn-solid::before {
-    background: var(--color-brass-300);
-  }
-
-  /* Text link with a short rule that extends on hover. */
-  .link-rule {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.85rem;
-    font-size: 0.64rem;
-    font-weight: 600;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    color: var(--color-brass-300);
-  }
-  .link-rule::after {
-    content: '';
-    height: 1px;
-    width: 1.75rem;
-    background: currentColor;
-    transition: width 0.45s var(--ease-out-soft);
-  }
-  .link-rule:hover::after,
-  .group:hover .link-rule::after {
-    width: 3rem;
+  /* Hairline's drawings, in the sheet's own ink. */
+  .sheet-figure {
+    --hairline-plate: var(--s-bg);
+    --hairline-hi: var(--s-accent);
+    --hairline-edge: var(--s-ink2);
+    --hairline-mid: color-mix(in srgb, var(--s-ink2) 55%, var(--s-bg));
+    --hairline-lo: color-mix(in srgb, var(--s-ink2) 26%, var(--s-bg));
   }
 }
 
-/* Hero: loader bar, floor card entrance, film grain. */
 /* The ring round a doorway marker in the walk-through. */
 @keyframes mark {
   0% {
@@ -190,18 +114,6 @@
   }
 }
 
-@keyframes loading {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(300%); }
-}
-@keyframes lineIn {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(1); }
-}
-@keyframes cardIn {
-  from { opacity: 0; transform: translateX(-8px); }
-  to { opacity: 1; transform: none; }
-}
 .grain {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }

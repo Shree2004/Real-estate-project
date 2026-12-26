@@ -281,11 +281,14 @@ function PieceMesh({ p }: { p: Piece }) {
 }
 
 /** The camera's moves: arriving, preset views, and gliding to a room. */
-function Rig({ layout, command, compact, onHeading }: { layout: UnitLayout; command: ViewCommand | null; compact?: boolean; onHeading?: (r: number) => void }) {
+function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: ViewCommand | null; onHeading?: (r: number) => void }) {
   const ref = useRef<CameraControls>(null);
   const [W, H] = layout.size;
   const span = Math.max(W, H * 0.9);
-  const dist = span * (compact ? 2.4 : 1.95);
+  // Far enough back for the whole home to fit across, on a tall screen as on a wide one.
+  const aspect = useThree((s) => Math.round((s.size.width / Math.max(1, s.size.height)) * 20) / 20);
+  const dist = span * Math.max(2.05, 2.6 / Math.max(aspect, 0.4));
+  const arrived = useRef(false);
   const roomBox = (i: number) => {
     const all = [...layout.rooms, ...layout.outdoor];
     if (!all[i]) return null;
@@ -296,9 +299,14 @@ function Rig({ layout, command, compact, onHeading }: { layout: UnitLayout; comm
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
+    // The window changed shape: just step back or forward.
+    if (arrived.current) return void c.dollyTo(dist, !still);
     // Arrive from straight above, as the floor plan was seen, then tilt into 3D.
     c.setLookAt(0, dist * 1.25, 0.01, 0, 0, 0, false);
+    // Held a little high, clear of the controls along the bottom.
+    c.setFocalOffset(0, span * 0.06, 0, false);
     const t = setTimeout(() => {
+      arrived.current = true;
       c.rotateTo(Math.PI * 0.12, 0.82, !still);
       c.dollyTo(dist, !still);
     }, still ? 0 : 250);
@@ -340,7 +348,7 @@ function Rig({ layout, command, compact, onHeading }: { layout: UnitLayout; comm
       ref={ref}
       makeDefault
       minDistance={12}
-      maxDistance={span * 3.2}
+      maxDistance={Math.max(span * 3.2, dist * 1.3)}
       maxPolarAngle={1.32}
       smoothTime={0.55}
       draggingSmoothTime={0.12}
@@ -539,10 +547,7 @@ export default function Dollhouse(props: DollhouseProps) {
       pos: sidePos(s),
       normal: NORMAL[s],
       body: (
-        <div className="text-center whitespace-nowrap">
-          <p className="text-[9px] font-semibold tracking-[0.24em] text-white/45 uppercase">Views of</p>
-          <p className="text-[11.5px] font-semibold tracking-[0.18em] text-white/80 uppercase">{edges[s]}</p>
-        </div>
+        <p className="text-center text-[14px] leading-5 font-medium whitespace-nowrap text-white/80">{edges[s]}</p>
       ),
     })),
     ...(door
@@ -551,12 +556,12 @@ export default function Dollhouse(props: DollhouseProps) {
             key: 'entry',
             pos: new THREE.Vector3(door.at[0] - door.inward[0] * 2.2 - W / 2, 1.2, door.at[1] - door.inward[1] * 2.2 - H / 2),
             body: (
-              <div className="flex items-center gap-1.5 rounded-full bg-brass-300 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-ink-950 shadow-lg">
+              <div className="flex items-center gap-1.5 rounded-[8px] bg-brass-300 px-2 py-1 text-[13px] leading-4 font-medium whitespace-nowrap text-ink-950">
                 <svg width="11" height="12" viewBox="0 0 11 12" fill="none" aria-hidden>
                   <rect x="1.5" y="1" width="8" height="10.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
                   <circle cx="7" cy="6.5" r="0.9" fill="currentColor" />
                 </svg>
-                Entrance
+                {!compact && 'Front door'}
               </div>
             ),
           },
@@ -566,18 +571,18 @@ export default function Dollhouse(props: DollhouseProps) {
       key: 'room',
       pos: roomPos,
       body: (
-        <div className="glass-strong flex items-center rounded-full px-3 py-1.5 text-[11.5px] whitespace-nowrap text-white shadow-lg transition-opacity duration-200" style={{ opacity: shown ? 1 : 0 }}>
+        <div className="sheet sheet-still flex items-center rounded-[10px] px-3 py-1.5 text-[14px] leading-5 whitespace-nowrap transition-opacity duration-200" style={{ opacity: shown ? 1 : 0 }}>
           {stepIn || (props.seeking && shown) ? (
             <>
               <span className="mr-1.5 text-brass-300">
                 <Person size={12} />
               </span>
-              <span className="font-semibold">Step into {room?.name}</span>
+              <span className="font-medium">Step into {room?.name.toLowerCase()}</span>
             </>
           ) : (
             <>
-              <span className="font-semibold">{room?.name}</span>
-              <span className="ml-1.5 text-white/60 tabular-nums">{room ? roomSize(room) : ''}</span>
+              <span className="font-medium">{room?.name}</span>
+              <span className="ml-2 text-(--s-ink2) tabular-nums">{room ? roomSize(room) : ''}</span>
             </>
           )}
         </div>
@@ -631,7 +636,7 @@ export default function Dollhouse(props: DollhouseProps) {
         />
         {props.pickRef && <Picker layout={layout} pickRef={props.pickRef} />}
         <ContactShadows position={[0, -0.82, 0]} scale={span * 1.9} blur={2.6} opacity={0.55} far={12} resolution={512} color="#000000" />
-        <Rig layout={layout} command={command} compact={compact} onHeading={onHeading} />
+        <Rig layout={layout} command={command} onHeading={onHeading} />
         <Projector anchors={anchors} />
       </Canvas>
       <div className="pointer-events-none absolute inset-0 overflow-hidden" style={{ opacity: ready ? 1 : 0 }}>

@@ -11,6 +11,8 @@ import {
   type PointerEvent as RPointerEvent,
 } from 'react';
 import { floorSummary, type EstateView, type Point, type Project, type TimeOfDay, type Tower } from '@re/shared';
+import { Elevator } from '@lucasmarkes/hairline/react';
+import type { Levels } from '../LevelScale';
 import { FloorCard } from './FloorCard';
 import { extent, floorCentre, floorEnd, pick, project as see, TIMES, toWorld, type Pose, type Vec3 } from './scene';
 import { useHeroAssets, type LayerRect } from './useHeroAssets';
@@ -46,6 +48,14 @@ interface Props {
   returnFrom?: number;
   /** Phones: space kept clear above the roof for the header and controls, px. */
   mobileTop?: number;
+  /** Width the page's sheet covers on the left (px): the towers stand clear of it. 0 on phones, where it lies along the bottom. */
+  inset: number;
+  /** The phone's arrangement: the tower between the header and the sheet below. */
+  compact: boolean;
+  /** No floating card (the floor is being picked elsewhere on the page). */
+  quiet?: boolean;
+  /** Where the floors fall on the page, whenever that changes. */
+  onLevels?: (levels: Levels | null) => void;
   /** Camera angles round the estate, and the one we're at; `tower` is that view's tower. */
   views: EstateView[];
   viewIndex: number;
@@ -66,10 +76,16 @@ const ORBIT = { x: 19, z: 4.5 };
 /** Trees shift against the camera's move and the sky a little with it: px per metre, per 1000 px of frame. */
 const DRIFT = { sky: 0.3, fg: -0.8 };
 
+/** Phones: how much of the stage a floor's details take along the bottom, px. Floors lower than that are lifted clear. */
+const DETAILS = 300;
+
 /** Going between towers: seconds, the extra swing on the way, and how far round it ends up (metres). */
 const TURN_S = 1.6;
 const TURN_SWING = 24;
 const TURN_REST = 12;
+
+/** The tower you're not looking at is a touch out of focus: its blur, frame px. */
+const SOFT = 1.9;
 
 const FLY_IN_S = 1.9;
 const FLY_OUT_S = 1.7;
@@ -95,28 +111,33 @@ interface Layout {
   mobile: boolean;
 }
 
+/** Width the scale of levels takes beside the sheet, px. */
+const SCALE = 84;
+
 /** Fits the render to the stage (vw × vh is the stage's own size, not the window's). */
 function computeLayout(
   vw: number,
   vh: number,
   { roof, width, centre }: { roof: number; width: number; centre: number },
   mobileTop: number,
-  /** Another tower stands behind: on phones, leave room for it on the right. */
-  multi: boolean,
+  mobile: boolean,
+  inset: number,
 ): Layout {
-  const mobile = vw < 768;
   if (mobile) {
     // Phones: the tower sits between the header and the bottom card.
     const bottom = vh - 120;
-    const F = Math.min((bottom - mobileTop) / (1 - roof), ((multi ? 0.68 : 0.9) * vw) / width);
-    return { vw, vh, F, X0: vw * (multi ? 0.38 : 0.5) - centre * F, Y0: bottom - F, mobile };
+    const F = Math.min((bottom - mobileTop) / (1 - roof), (0.68 * vw) / width);
+    return { vw, vh, F, X0: vw / 2 - centre * F, Y0: bottom - F, mobile };
   }
   // Towers close: roof just under the header, and the bottom edge just past the road, so the
   // trees in front take a thin strip and the towers fill the height.
   const top = 92;
   const ground = 0.88;
-  const F = Math.min((vh - top) / (ground - roof), (0.62 * vw) / width);
-  return { vw, vh, F, X0: vw * (multi ? 0.46 : 0.5) - centre * F, Y0: vh - ground * F, mobile };
+  const room = vw - inset;
+  const F = Math.min((vh - top) / (ground - roof), (0.62 * room) / width);
+  // The tower stands in the middle of the page; on narrow ones, just clear of the scale of levels.
+  const middle = Math.max(vw / 2, inset + SCALE + (width * F) / 2);
+  return { vw, vh, F, X0: middle - centre * F, Y0: vh - ground * F, mobile };
 }
 
 const rectStyle = (r: LayerRect, L: Layout, k = 1): CSSProperties => ({
@@ -153,7 +174,7 @@ interface Flight {
 }
 
 export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
-  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, views, viewIndex, onTowerClick, onEmptyClick },
+  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, inset, compact, quiet = false, onLevels, views, viewIndex, onTowerClick, onEmptyClick },
   ref,
 ) {
   const assets = tower.elevation.assets;
@@ -190,8 +211,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
 
   // Every view frames the first tower's way, so nothing jumps when the camera arrives at another.
   const L = useMemo(
-    () => computeLayout(size.vw, size.vh, estate ? extent(estate, towers[0].id) : { roof: 0.12, width: 0.26, centre: 0.35 }, mobileTop, towers.length > 1),
-    [size, estate, towers, mobileTop],
+    () => computeLayout(size.vw, size.vh, estate ? extent(estate, towers[0].id) : { roof: 0.12, width: 0.26, centre: 0.35 }, mobileTop, compact, inset),
+    [size, estate, towers, mobileTop, compact, inset],
   );
   const layoutRef = useRef(L);
   layoutRef.current = L;
@@ -211,14 +232,30 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     [estate],
   );
 
+  // The height of each floor on the page, for the scale of levels: it stands by the page's words,
+  // or on the tower's far side when another tower is in between.
+  const levels = useMemo<Levels | null>(() => {
+    if (!estate || !ready || L.mobile) return null;
+    const own = estate.towers[tower.id];
+    const pose = restPose(L, pans[viewIndex]);
+    const right = towers.some((t) => t.id !== tower.id && extent(estate, t.id).centre < extent(estate, tower.id).centre);
+    const ends = Array.from({ length: own.floors }, (_, i) =>
+      see(estate, pose, right ? floorEnd(estate, own, i + 1) : toWorld(estate, own, own.left, own.setback, floorCentre(estate, own, i + 1)[2])),
+    );
+    const edge = Math.max(...ends.map((e) => e[0]));
+    // (On the right, clear of the arrow to the other tower.)
+    return { ys: ends.map((e) => e[1]), side: right ? 'right' : 'left', at: right ? Math.min(edge + 168, L.vw - 168) : inset };
+  }, [estate, ready, L, towers, tower.id, viewIndex, pans, restPose, inset]);
+  useEffect(() => onLevels?.(levels), [levels, onLevels]);
+
   // ---------- animation state, driven by one rAF loop ----------
   const skyRef = useRef<HTMLDivElement>(null);
   const fgRef = useRef<HTMLDivElement>(null);
   const flatRef = useRef<HTMLDivElement>(null);
+  /** The floating card's layer: above everything, leaning in with the view. */
+  const cardRef = useRef<HTMLDivElement>(null);
   const shadeRef = useRef<HTMLDivElement>(null);
   const coverRef = useRef<HTMLDivElement>(null);
-  /** Floor card layer: above the trees and every tower, leaning in with the view. */
-  const overlayRef = useRef<HTMLDivElement>(null);
   const anim = useRef({
     clock: 0,
     pointer: [0, 0] as Point,
@@ -226,8 +263,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     intro: { t: 0, active: false },
     flight: null as Flight | null,
     turn: null as null | { t: number; dur: number; from: number; to: number; onSwap?: () => void },
-    /** Lean-in on the hovered floor: scale and the stage point it is about. */
-    lean: { s: 1, O: [0, 0] as Point },
+    /** Lean-in on the hovered floor: scale, the stage point it is about, and how far the view is lifted (px). */
+    lean: { s: 1, O: [0, 0] as Point, lift: 0 },
     /** The lit band: bottom (m) and strength. */
     band: { z: 0, k: 0 },
     time: { from: time, to: time, t: 1 },
@@ -255,6 +292,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       const a = anim.current;
       const pose = restPose(lay, pans[viewIndex]);
       enlarge(pose, a.lean.O, a.lean.s);
+      pose.py += a.lean.lift;
       const S = see(estate!, pose, T);
       const across = see(estate!, pose, floorEnd(estate!, t, floor))[0] - see(estate!, pose, toWorld(estate!, t, t.left, t.setback, T[2]))[0];
       const Z = reduced ? 1.5 : Math.min(5 / a.lean.s, Math.max(2.2, ((lay.mobile ? 1.3 : 0.92) * lay.vw) / across));
@@ -337,12 +375,16 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       let around = pan ? TURN_REST : 0;
       let swing = 0;
       let pivot = pivots[st.viewIndex];
+      // How much each tower is the one in view, 0-1: the focus passes over as the camera turns.
+      const focus: Record<string, number> = { [views[st.viewIndex].towerId]: 1 };
       if (a.turn) {
         const tr = a.turn;
         tr.t = Math.min(1, tr.t + dt / tr.dur);
         const e = tr.t * tr.t * tr.t * (tr.t * (6 * tr.t - 15) + 10);
         pan = mix(pans[tr.from], pans[tr.to], e);
         around = mix(pans[tr.from] ? TURN_REST : 0, pans[tr.to] ? TURN_REST : 0, e);
+        focus[views[tr.from].towerId] = 1 - e;
+        focus[views[tr.to].towerId] = e;
         swing = Math.sin(Math.PI * e) * TURN_SWING * Math.sign(pans[tr.to] - pans[tr.from]) * calm;
         const [p, q] = [pivots[tr.from], pivots[tr.to]];
         pivot = [mix(p[0], q[0], e), mix(p[1], q[1], e), 0];
@@ -411,8 +453,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         const want = at ? HOVER_ZOOM : 1;
         lean.s += (want - lean.s) * toward(4.6);
         if (Math.abs(lean.s - want) < 0.0004) lean.s = want;
+        const lift = at && lay.mobile ? Math.min(0, lay.vh - DETAILS - 40 - at[1]) : 0;
+        lean.lift += (lift - lean.lift) * toward(4.6);
       }
       enlarge(pose, lean.O, lean.s);
+      pose.py += lean.lift;
 
       if (f) {
         const S = see(estate, pose, f.T);
@@ -447,6 +492,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           band: [band.z, band.z + estate.storey, band.k],
           dim: smooth(0, 0.6, p) * 0.75,
           garden: 1 - smooth(0.2, 0.6, p),
+          soft: (id) => (1 - (focus[id] ?? 0)) * SOFT * pose.m,
         });
       }
 
@@ -457,10 +503,10 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         let s = i;
         let x = C[0] * (1 - i) + sx * i;
         let y = C[1] * (1 - i) + sy * i;
-        for (const [O, by] of [[lean.O, lean.s], [f ? f.O : C, Math.pow(z, zoom)]] as [Point, number][]) {
+        for (const [O, by, lift] of [[lean.O, lean.s, lean.lift], [f ? f.O : C, Math.pow(z, zoom), 0]] as [Point, number, number][]) {
           s *= by;
           x = O[0] + by * (x - O[0]);
-          y = O[1] + by * (y - O[1]);
+          y = O[1] + by * (y - O[1]) + lift;
         }
         node.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0) scale(${(s / unit).toFixed(5)})`;
       };
@@ -469,12 +515,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       layer(skyRef.current, 0.3, 0.03, -pan * lay.F + live * DRIFT.sky * per + cloud, dz * 0.4 * per);
       layer(fgRef.current, 1.2, 0.13, -pan * lay.F + live * DRIFT.fg * per, dz * 1.3 * per, FG_K);
       layer(flatRef.current, 1, 0.09, -pan * lay.F, 0);
-      if (fgRef.current) fgRef.current.style.opacity = String(1 - smooth(0.2, 0.6, p));
-      if (overlayRef.current) {
-        layer(overlayRef.current, 1, 0, 0, 0);
-        // The floor card keeps its own size while the view leans in.
-        overlayRef.current.style.setProperty('--unlean', (1 / lean.s).toFixed(4));
+      if (cardRef.current) {
+        layer(cardRef.current, 1, 0, 0, 0);
+        cardRef.current.style.setProperty('--unlean', (1 / lean.s).toFixed(4));
       }
+      if (fgRef.current) fgRef.current.style.opacity = String(1 - smooth(0.2, 0.6, p));
       if (shadeRef.current) shadeRef.current.style.opacity = String(smooth(0, 0.6, p) * 0.5);
       if (coverRef.current) coverRef.current.style.opacity = cover.toFixed(3);
 
@@ -550,29 +595,39 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     );
   }
 
-  const summary = hovered !== null ? floorSummary(project, tower.id, hovered) : null;
-
-  // Card anchor: right end of the floor, on screen.
-  let card: { x: number; y: number; lx: number; ly: number } | null = null;
+  const summary = hovered !== null && !quiet ? floorSummary(project, tower.id, hovered) : null;
+  // The floating card, tied to the right end of its floor.
+  let card: { x: number; y: number; lx: number; ly: number; small: boolean } | null = null;
   if (ready && estate && hovered !== null && !L.mobile && estate.towers[tower.id].floors >= hovered) {
     const rest = restPose(L, pans[viewIndex]);
     const own = estate.towers[tower.id];
     const [lx, ly] = see(estate, rest, floorEnd(estate, own, hovered));
-    card = { lx, ly, x: lx + Math.max(56, L.F * 0.05), y: ly };
-    // Keep clear of the tower arrow (right edge, mid-height): step above or below it. Worked out
-    // on screen, with the lean-in applied, then taken back into the leaning layer.
+    card = { lx, ly, x: lx + 30, y: ly, small: false };
+    // Kept clear of the tower arrow (right edge, mid-height), the links at the top and the bottom
+    // edge. Worked out on screen, with the lean-in applied, then taken back into the leaning layer.
     const O = see(estate, rest, floorCentre(estate, own, hovered));
-    const k = HOVER_ZOOM;
-    const halfH = 48;
-    const cardRight = O[0] + k * (card.x - O[0]) + 320;
+    const k = reduced ? 1 : HOVER_ZOOM;
+    const half = 58;
+    const left = O[0] + k * (card.x - O[0]);
+    card.small = left + 304 > L.vw - 16;
+    const right = left + (card.small ? 190 : 304);
     const sy = O[1] + k * (card.y - O[1]);
-    const arrowTop = L.vh / 2 - 34 - 12;
-    const arrowBottom = L.vh / 2 + 34 + 12;
-    if (cardRight > L.vw - 250 && sy + halfH > arrowTop && sy - halfH < arrowBottom) {
-      const to = sy < L.vh / 2 ? arrowTop - halfH : arrowBottom + halfH;
-      card.y = O[1] + (to - O[1]) / k;
-    }
+    let to = Math.max(88 + half, Math.min(L.vh - 40 - half, sy));
+    const [top, bottom] = [L.vh / 2 - 40, L.vh / 2 + 40];
+    if (right > L.vw - 160 && to + half > top && to - half < bottom) to = to < L.vh / 2 ? top - half : bottom + half;
+    card.y = O[1] + (to - O[1]) / k;
   }
+
+  // The sky must reach both sides of the page at every view: widened about the horizon if it falls short.
+  const skyFit = (): CSSProperties | undefined => {
+    if (!data || !estate) return undefined;
+    if (L.mobile) return L.Y0 > 0 ? { transform: `scale(${((L.Y0 + L.F) / L.F).toFixed(4)})`, transformOrigin: `50% ${L.Y0 + L.F}px` } : undefined;
+    const { x, w } = data.manifest.sky;
+    const mid = L.vw / 2;
+    const spare = 40;
+    const need = Math.max(1, (mid + spare) / (mid - (L.X0 + x * L.F)), (mid + spare + Math.max(...pans) * L.F) / (L.X0 + (x + w) * L.F - mid));
+    return need > 1 ? { transform: `scale(${need.toFixed(4)})`, transformOrigin: `${mid}px ${L.Y0 + (estate.camera.horizon / estate.camera.frame) * L.F}px` } : undefined;
+  };
 
   const moves = 'absolute inset-0 origin-top-left will-change-transform';
   /** One layer of the scenery at each time of day, the one on show faded in over the others. */
@@ -606,11 +661,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       {ready && data && (
         <>
           <div ref={skyRef} className={moves}>
-            {/* A smaller frame (phones) leaves sky to fill above it. */}
-            <div
-              className="absolute inset-0"
-              style={L.Y0 > 0 ? { transform: `scale(${((L.Y0 + L.F) / L.F).toFixed(4)})`, transformOrigin: `50% ${L.Y0 + L.F}px` } : undefined}
-            >
+            <div className="absolute inset-0" style={skyFit()}>
               {pictures('sky', rectStyle(data.manifest.sky, L))}
             </div>
           </div>
@@ -624,7 +675,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         <div ref={flatRef} className={moves}>
           {Object.entries(estate.towers).map(([id, t]) => {
             const [x0, y0, x1, y1] = t.crop.map((v) => v / estate.camera.frame);
-            return <img key={id} src={`${assets}/${id}-${shown}-s.webp`} alt="" draggable={false} style={rectStyle({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, L)} />;
+            return <img key={id} src={`${assets}/${id}-${shown}-s.webp`} alt="" draggable={false} style={{ ...rectStyle({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, L), filter: id === tower.id ? undefined : 'blur(1px)' }} />;
           })}
         </div>
       )}
@@ -639,11 +690,6 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
             })}
           </div>
 
-          {/* Floor card: always on top, never behind a tower or the trees. */}
-          <div ref={overlayRef} className="pointer-events-none absolute inset-0 origin-top-left">
-            {card && summary && !zooming && <FloorCard summary={summary} anchor={[card.lx + 8, card.ly]} at={[card.x, card.y]} />}
-          </div>
-
           {/* Phones: ground fades into the page below the picture (fixed, so the camera move can't open a gap). */}
           {L.Y0 + L.F < L.vh && (
             <div
@@ -651,6 +697,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
               style={{ top: L.Y0 + L.F - 70, background: 'linear-gradient(to bottom, transparent, #0a0f1c 60px)' }}
             />
           )}
+
+          {/* The floor's details: always on top, never behind a tower or the trees. */}
+          <div ref={cardRef} className="pointer-events-none absolute inset-0 z-10 origin-top-left">
+            {card && summary && !zooming && <FloorCard summary={summary} anchor={[card.lx + 4, card.ly]} at={[card.x, card.y]} small={card.small} />}
+          </div>
 
           {/* Atmosphere: vignette and film grain. */}
           <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 55% 45%, transparent 55%, rgba(5,8,18,.5))' }} />
@@ -661,12 +712,9 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       <div ref={coverRef} className="pointer-events-none absolute inset-0 bg-ink-900" />
 
       {!ready && (
-        <div className="absolute inset-0 grid place-items-center">
+        <div className="absolute inset-0 grid place-items-center" style={{ paddingLeft: inset }}>
           <div className="text-center">
-            <div className="mx-auto h-px w-40 overflow-hidden bg-white/10">
-              <div className="h-full w-1/3 animate-[loading_1.2s_ease-in-out_infinite] bg-brass-400" />
-            </div>
-            <p className="eyebrow mt-4">{project.branding.wordmark}</p>
+            <Elevator play theme="dark" className="w-60" label={`${project.name} is loading`} style={{ '--hairline-plate': 'var(--color-ink-900)' } as CSSProperties} />
           </div>
         </div>
       )}

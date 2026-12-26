@@ -1,12 +1,13 @@
 import { useEffect, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { Sign } from '../../components/PageBar';
 import { useProject } from '../../data/useProject';
 
 function Part({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-6 rounded-2xl border border-white/10 bg-white/[0.04] p-5 md:p-6">
-      <h2 className="font-display text-[22px] leading-tight text-white">{title}</h2>
-      <div className="mt-3 space-y-3 text-[13.5px] leading-relaxed text-white/75 [&_li]:pl-1 [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5">{children}</div>
+    <section id={id} className="scroll-mt-6 border-t border-white/15 pt-6">
+      <h2 className="font-display text-[24px] leading-8 text-white">{title}</h2>
+      <div className="mt-3 space-y-3 text-[16px] leading-7 text-white/80 [&_li]:pl-1 [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5">{children}</div>
     </section>
   );
 }
@@ -23,15 +24,14 @@ export function LegalPage() {
   return (
     <div className="h-full overflow-y-auto bg-ink-950 text-white">
       <div className="mx-auto max-w-[760px] px-5 pt-6 pb-16 md:pt-10">
-        <Link to="/" className="inline-flex h-10 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] pr-4 pl-3 text-[12.5px] text-white/85 transition-colors hover:text-brass-300">
-          <span>←</span> Back to {project.name}
+        <Link to="/" className="-ml-3 inline-flex h-10 items-center gap-2 rounded-[10px] px-3 text-[15px] text-white/85 transition-colors duration-150 hover:bg-white/8 hover:text-white">
+          <Sign name="back" /> {project.name}
         </Link>
-        <p className="mt-8 text-[10px] font-semibold tracking-[0.28em] text-brass-300 uppercase">Legal</p>
-        <h1 className="mt-2 font-display text-[34px] leading-tight md:text-[42px]">Disclaimer &amp; privacy</h1>
+        <h1 className="mt-8 font-display text-[34px] leading-tight md:text-[42px]">Disclaimer &amp; privacy</h1>
 
-        <div className="mt-8 space-y-4">
+        <div className="mt-6 space-y-10">
           {project.demo && (
-            <section className="rounded-2xl border border-brass-300/30 bg-brass-400/[0.08] p-5 text-[13.5px] leading-relaxed text-white/85">
+            <section className="text-[16px] leading-7 text-white/80">
               <strong className="font-semibold text-white">This is a demonstration.</strong> {project.name}, its homes, prices, availability and RERA number are sample data
               made up to show how this site works. Nothing here is an offer for sale, and nothing you enter is sent or saved.
             </section>
@@ -124,13 +124,13 @@ export function LegalPage() {
                 </a>{' '}
                 (CC0).
               </li>
-              <li>Typefaces: Prata and Karla (SIL Open Font License).</li>
+              <li>Typefaces: Newsreader and Albert Sans (SIL Open Font License).</li>
               <li>3D: three.js (MIT licence).</li>
             </ul>
           </Part>
         </div>
 
-        <p className="mt-10 text-[11px] text-white/40">
+        <p className="mt-12 text-[13px] text-white/60">
           © {new Date().getFullYear()} {dev}. All rights reserved.
         </p>
       </div>

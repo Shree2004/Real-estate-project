@@ -19,6 +19,9 @@ import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from darkroom import grade  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SRC = os.path.join(HERE, "cache", "tower")
 OUT = os.path.join(ROOT, "apps", "web", "public", "assets", "hero")
@@ -46,7 +49,8 @@ def spread(rgb, w):
 
 
 def load(name):
-    im = np.asarray(Image.open(os.path.join(SRC, name)).convert("RGBA"), dtype=np.float32)
+    # Graded like the rooms, a little less: the towers stand in a photograph that is graded already.
+    im = np.asarray(grade(Image.open(os.path.join(SRC, name)).convert("RGBA"), 16, 0.7), dtype=np.float32)
     return im[..., :3], im[..., 3] / 255
 
 

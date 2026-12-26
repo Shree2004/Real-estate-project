@@ -1,15 +1,36 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { LegalLine } from '../../components/Legal';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { NavBar } from '../../components/NavBar';
 import { useProject } from '../../data/useProject';
 import { useViewer } from '../../store/viewer';
-import { FloorDetails } from './FloorDetails';
-import { FloorRail } from './FloorRail';
 import { HeroStage, type HeroHandle } from './hero/HeroStage';
+import { LevelScale, type Levels } from './LevelScale';
+import { TowerSheet } from './TowerSheet';
 import { TowerArrow } from './TowerSwitcher';
 
-/** S1 — the tower photograph with floor picking. */
+/** How much of the page the sheet takes on the left (px); on small screens it lies along the bottom. */
+function useSheetWidth() {
+  const width = () => {
+    const { innerWidth: w, innerHeight: h } = window;
+    if (w < 1024) return 0;
+    if (w < 1280) return 356;
+    // In a low window the sheet closes up (index.css: short), and is narrower too.
+    return h < 860 ? 392 : Math.round(Math.min(458, Math.max(392, w * 0.286)));
+  };
+  const [w, setW] = useState(width);
+  useEffect(() => {
+    const on = () => setW(width());
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return w;
+}
+
+/**
+ * S1 — the towers, the one in view in the middle of the page and the other a touch out of
+ * focus behind it. Over the picture, dark glass: the words on a tall sheet at the left, a scale of
+ * the tower's levels, and beside the tower the floor you point at.
+ */
 export function TowerPage() {
   const project = useProject();
   const [params, setParams] = useSearchParams();
@@ -30,6 +51,9 @@ export function TowerPage() {
   const stage = useRef<HeroHandle>(null);
   const [zooming, setZooming] = useState(Boolean(returnFrom));
   const [turning, setTurning] = useState(false);
+  const [levels, setLevels] = useState<Levels | null>(null);
+  const [onScale, setOnScale] = useState(false);
+  const sheet = useSheetWidth();
 
   // The arrow turns forward to the next view; at the last one it points back and the camera
   // retraces its way (a reverse turn, never the long way round).
@@ -58,7 +82,7 @@ export function TowerPage() {
   const chrome = `transition-opacity duration-500 ${zooming ? 'pointer-events-none opacity-0' : 'opacity-100'}`;
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-ink-900">
+    <div className="relative h-full w-full overflow-hidden bg-ink-900" style={{ '--sheet': `${sheet}px` } as CSSProperties}>
       <HeroStage
         ref={stage}
         project={project}
@@ -72,36 +96,36 @@ export function TowerPage() {
         returnFrom={returnFrom}
         views={views}
         viewIndex={viewIndex}
+        inset={sheet}
+        compact={sheet === 0}
+        quiet={onScale}
+        onLevels={setLevels}
         onTowerClick={turnNext}
         onEmptyClick={clearDetails}
       />
 
-      {/* Soft shade at the top keeps the header legible over a bright sky. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-ink-950/45 to-transparent" />
+      {/* Soft shade at the top keeps the links legible over a bright sky. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-ink-950/50 to-transparent" />
 
-      <div className={`pointer-events-none absolute inset-0 ${chrome}`}>
+      <TowerSheet project={project} tower={tower} view={viewIndex} onOpen={openFloor} away={zooming} />
+
+      <div className={`pointer-events-none absolute inset-0 z-30 ${chrome}`}>
+        {levels && (
+          <div className={`absolute inset-0 transition-opacity duration-300 ${turning ? 'opacity-0' : ''}`}>
+            <LevelScale project={project} tower={tower} levels={levels} onOpen={openFloor} onUse={setOnScale} />
+          </div>
+        )}
         <NavBar project={project} />
-        <FloorDetails project={project} tower={tower} onOpen={openFloor} />
-        <FloorRail project={project} tower={tower} onOpen={openFloor} />
-        <TowerArrow
-          to={nextTower}
-          back={back}
-          busy={turning}
-          onTurn={turnNext}
-          className="absolute top-1/2 right-3 z-20 -translate-y-1/2 md:right-16 lg:right-20"
-        />
+        <TowerArrow to={nextTower} back={back} busy={turning} onTurn={turnNext} className="absolute top-1/2 right-5 z-20 -translate-y-1/2 lg:right-8" />
 
-        <footer className="absolute bottom-2 left-6 z-10 hidden md:block lg:left-8">
-          {tower.elevation.credit && (
-            <p className="text-[9.5px] text-white/50">
-              Photo{' '}
-              <a className="pointer-events-auto underline-offset-2 hover:text-white hover:underline" href={tower.elevation.credit.url} target="_blank" rel="noreferrer">
-                {tower.elevation.credit.author} / {tower.elevation.credit.source}
-              </a>
-            </p>
-          )}
-          <LegalLine />
-        </footer>
+        {tower.elevation.credit && (
+          <p className="absolute right-8 bottom-3 hidden text-[12px] text-white/70 lg:block">
+            Photo{' '}
+            <a className="pointer-events-auto underline-offset-2 hover:text-white hover:underline" href={tower.elevation.credit.url} target="_blank" rel="noreferrer">
+              {tower.elevation.credit.author} / {tower.elevation.credit.source}
+            </a>
+          </p>
+        )}
       </div>
     </div>
   );

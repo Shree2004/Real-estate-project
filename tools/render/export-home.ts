@@ -39,7 +39,7 @@ function write(name: string, l: UnitLayout) {
       style: styleOf(room),
       outline: room.outline.map(P),
       lights: (lights[i] ?? []).map(P),
-      view: { at: P(views[i].at), turn: turn(views[i].yaw), span: r(views[i].span), from: views[i].from, via: l.openings.indexOf(views[i].via) },
+      view: { at: P(views[i].at), turn: turn(views[i].yaw), span: r(views[i].span), lat: r(views[i].lat), from: views[i].from, via: l.openings.indexOf(views[i].via) },
       // Door leaves standing open in this room, swung right back for its shot (as a
       // photographer would), so its doorways show through to the next rooms.
       leaves: [...new Set([l.openings.indexOf(views[i].via), ...Object.entries(leafIn).filter(([, s]) => s === i).map(([o]) => Number(o))])],

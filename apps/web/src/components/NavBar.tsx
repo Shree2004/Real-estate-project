@@ -1,24 +1,25 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Terrain } from '@lucasmarkes/hairline/react';
 import { formatArea, formatINR, type Project, type UnitType } from '@re/shared';
 import { useVisit } from '../store/visit';
-import { Body, Head, Note } from './panel';
 
 type Panel = 'residences' | 'location' | 'amenities' | 'menu';
-const LINKS: { label: string; panel: Panel | null }[] = [
-  { label: 'The Tower', panel: null },
+const LINKS: { label: string; panel: Exclude<Panel, 'menu'> }[] = [
   { label: 'Residences', panel: 'residences' },
   { label: 'Location', panel: 'location' },
   { label: 'Amenities', panel: 'amenities' },
 ];
+const EASE = [0.22, 1, 0.36, 1] as const;
 
-/** Header floating over the photo: wordmark, glass link pill, and the main call to action. Each link opens a panel over the tower. */
+/** The links over the picture, each opening a sheet from the right, and the way to book a visit. */
 export function NavBar({ project }: { project: Project }) {
   const [open, setOpen] = useState<Panel | null>(null);
   const showVisit = useVisit((s) => s.show);
+  const close = () => setOpen(null);
   const visit = () => {
-    setOpen(null);
+    close();
     showVisit();
   };
   useEffect(() => {
@@ -27,127 +28,102 @@ export function NavBar({ project }: { project: Project }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
-  const active = open === 'menu' ? null : open;
 
   return (
     <>
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-50 flex items-center justify-between gap-3 p-4 md:p-6 lg:px-8">
-        <a href="/" className="pointer-events-auto flex min-w-0 items-center gap-3">
-          <span className="glass grid size-10 shrink-0 place-items-center rounded-xl md:size-11">
-            <span className="pl-[0.08em] font-display text-[14px] tracking-[0.08em] text-brass-300">{project.branding.monogram}</span>
-          </span>
-          <span className="leading-none">
-            <span className="block font-display text-[15px] tracking-[0.2em] whitespace-nowrap text-white uppercase md:text-[18px]">
-              {project.branding.wordmark}
-            </span>
-            <span className="mt-1.5 block text-[9.5px] tracking-[0.3em] whitespace-nowrap text-white/70 uppercase">
-              {project.name} · {project.city}
-            </span>
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-20 items-center justify-between gap-4 px-5 lg:top-4 lg:h-auto lg:justify-end lg:px-4">
+        <a href="/" className="pointer-events-auto text-white lg:hidden">
+          <span className="block font-display text-[18px] leading-6">{project.branding.wordmark}</span>
+          <span className="block text-[13px] leading-4 text-white/85">
+            {project.name}, {project.city}
           </span>
         </a>
 
-        <nav className="glass pointer-events-auto hidden items-center gap-1 rounded-full p-1 lg:flex">
+        <nav className={`sheet pointer-events-auto hidden items-center gap-1 rounded-[16px] p-2 transition-opacity duration-200 lg:flex ${open ? 'opacity-0' : ''}`}>
           {LINKS.map((l) => (
             <button
-              key={l.label}
+              key={l.panel}
               type="button"
               onClick={() => setOpen(l.panel === open ? null : l.panel)}
-              aria-pressed={l.panel === active}
-              className={`rounded-full px-5 py-2.5 text-[11px] font-semibold tracking-[0.18em] uppercase transition-colors ${
-                l.panel === active ? 'bg-white/14 text-white' : 'text-white/70 hover:text-white'
-              }`}
+              aria-expanded={l.panel === open}
+              className="h-10 rounded-[10px] px-4 text-[15px] font-medium transition-colors duration-150 hover:bg-(--s-raise)"
             >
               {l.label}
             </button>
           ))}
-        </nav>
-
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={visit}
-            className="hidden h-11 items-center rounded-full bg-brass-400 px-6 text-[11px] font-bold tracking-[0.18em] whitespace-nowrap text-ink-950 uppercase shadow-[0_10px_30px_-12px_rgba(0,0,0,.5)] transition-colors hover:bg-brass-300 sm:flex"
-          >
+          <button type="button" onClick={visit} className="ml-1 h-10 rounded-[10px] bg-(--s-act) px-5 text-[15px] font-medium text-(--s-bg) transition-[background-color,transform] duration-150 hover:bg-(--s-accent) active:scale-[0.98]">
             Book a visit
           </button>
-          <button
-            type="button"
-            aria-label={open ? 'Close menu' : 'Menu'}
-            aria-expanded={open !== null}
-            onClick={() => setOpen(open ? null : 'menu')}
-            className="glass relative grid size-10 place-items-center rounded-full lg:hidden"
-          >
-            <span className={`absolute h-px w-4 bg-white transition-transform duration-300 ${open ? 'rotate-45' : '-translate-y-[5px]'}`} />
-            <span className={`absolute h-px w-4 bg-white transition-opacity duration-200 ${open ? 'opacity-0' : ''}`} />
-            <span className={`absolute h-px w-4 bg-white transition-transform duration-300 ${open ? '-rotate-45' : 'translate-y-[5px]'}`} />
-          </button>
-        </div>
+        </nav>
+
+        <button type="button" onClick={() => setOpen('menu')} aria-expanded={open === 'menu'} className="sheet pointer-events-auto h-10 rounded-[10px] px-4 text-[15px] font-medium lg:hidden">
+          Menu
+        </button>
       </header>
 
       <AnimatePresence>
         {open && (
-          <>
-            {/* Clicking the photo around the panel closes it. */}
-            <motion.button
-              key="scrim"
-              type="button"
-              aria-label="Close"
-              tabIndex={-1}
-              onClick={() => setOpen(null)}
-              className="pointer-events-auto absolute inset-0 z-40 cursor-default bg-ink-950/25"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.3 }}
-            />
-            <motion.aside
-              key={open}
-              role="dialog"
-              aria-label={open === 'menu' ? 'Menu' : LINKS.find((l) => l.panel === open)?.label}
-              className="glass-strong pointer-events-auto absolute inset-x-3 top-[76px] z-50 flex max-h-[calc(100%-92px)] flex-col overflow-hidden rounded-3xl text-white sm:inset-x-auto sm:right-6 sm:w-[400px] md:top-[92px] lg:right-8"
-              initial={{ opacity: 0, y: -10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-            >
-              {open === 'menu' && <MenuPanel onPick={setOpen} onVisit={visit} />}
-              {open === 'residences' && <ResidencesPanel project={project} onClose={() => setOpen(null)} onVisit={visit} />}
-              {open === 'location' && <LocationPanel project={project} onClose={() => setOpen(null)} />}
-              {open === 'amenities' && <AmenitiesPanel project={project} onClose={() => setOpen(null)} />}
-            </motion.aside>
-          </>
+          <motion.div key="shade" className="pointer-events-auto absolute inset-0 z-40" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+            <div className="absolute inset-0 bg-ink-950/45" />
+          </motion.div>
+        )}
+        {open && (
+          <motion.aside
+            key="sheet"
+            role="dialog"
+            aria-label={open === 'menu' ? 'Menu' : LINKS.find((l) => l.panel === open)?.label}
+            className="sheet pointer-events-auto absolute inset-0 z-50 scroll-sheet flex flex-col overflow-y-auto sm:inset-y-4 sm:right-4 sm:left-auto sm:w-[440px] sm:rounded-[20px]"
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            transition={{ duration: 0.32, ease: EASE }}
+          >
+            {open === 'menu' && (
+              <Sheet title="Menu" onClose={close}>
+                <ul className="border-t border-(--s-line)">
+                  {LINKS.map((l) => (
+                    <li key={l.panel}>
+                      <button type="button" onClick={() => setOpen(l.panel)} className="h-14 w-full border-b border-(--s-line) text-left text-[17px]">
+                        {l.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <Action onClick={visit}>Book a visit</Action>
+              </Sheet>
+            )}
+            {open === 'residences' && <Residences project={project} onClose={close} onVisit={visit} />}
+            {open === 'location' && <Location project={project} onClose={close} />}
+            {open === 'amenities' && <Amenities project={project} onClose={close} />}
+          </motion.aside>
         )}
       </AnimatePresence>
     </>
   );
 }
 
-function MenuPanel({ onPick, onVisit }: { onPick: (p: Panel | null) => void; onVisit: () => void }) {
+function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="p-3">
-      {LINKS.map((l) => (
-        <button
-          key={l.label}
-          type="button"
-          onClick={() => onPick(l.panel)}
-          className="flex w-full items-center justify-between rounded-2xl px-4 py-3.5 text-left text-[12px] font-semibold tracking-[0.18em] text-white/85 uppercase transition-colors hover:bg-white/8 hover:text-white"
-        >
-          {l.label}
-          <span className="text-white/35">›</span>
+    <div className="flex-1 px-6 pt-5 pb-8 sm:px-8">
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <h2 className="font-display text-[28px] leading-9">{title}</h2>
+        <button type="button" onClick={onClose} className="-mr-3 h-10 rounded-[10px] px-3 text-[15px] text-(--s-ink2) transition-colors duration-150 hover:bg-(--s-raise) hover:text-(--s-ink)">
+          Close
         </button>
-      ))}
-      <button
-        type="button"
-        onClick={onVisit}
-        className="mt-2 flex h-12 w-full items-center justify-center rounded-2xl bg-brass-400 text-[11px] font-bold tracking-[0.18em] text-ink-950 uppercase transition-colors hover:bg-brass-300"
-      >
-        Book a visit
-      </button>
+      </div>
+      {children}
     </div>
   );
 }
 
-/** A small outline of the home's rooms, from its traced layout. */
+const Action = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => (
+  <button type="button" onClick={onClick} className="mt-8 flex h-12 w-full items-center justify-center rounded-[10px] bg-(--s-act) text-[15px] font-medium text-(--s-bg) transition-[background-color,transform] duration-150 hover:bg-(--s-accent) active:scale-[0.98]">
+    {children}
+  </button>
+);
+const Small = ({ children }: { children: ReactNode }) => <p className="mt-6 text-[13px] leading-5 text-(--s-mute)">{children}</p>;
+
+/** The home's plan in outline, from its own layout. */
 function PlanThumb({ type }: { type: UnitType }) {
   const l = type.layout;
   if (!l) return null;
@@ -157,22 +133,15 @@ function PlanThumb({ type }: { type: UnitType }) {
   const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
   const [w, h] = [Math.max(...xs) - x0, Math.max(...ys) - y0];
   return (
-    <svg viewBox={`${x0 - 1} ${y0 - 1} ${w + 2} ${h + 2}`} className="h-full w-full" aria-hidden>
+    <svg viewBox={`${x0 - 0.5} ${y0 - 0.5} ${w + 1} ${h + 1}`} className="w-full" aria-hidden>
       {rooms.map((r) => (
-        <polygon
-          key={r.name}
-          points={r.outline.map((p) => p.join(',')).join(' ')}
-          fill={r.kind === 'outdoor' ? 'rgba(196,163,116,.14)' : 'rgba(255,255,255,.05)'}
-          stroke="rgba(255,255,255,.5)"
-          strokeWidth={0.35}
-          strokeLinejoin="round"
-        />
+        <polygon key={r.name} points={r.outline.map((p) => p.join(',')).join(' ')} fill={r.kind === 'outdoor' ? 'var(--s-raise)' : 'none'} stroke="var(--s-ink2)" strokeWidth={0.22} strokeLinejoin="round" />
       ))}
     </svg>
   );
 }
 
-function ResidencesPanel({ project, onClose, onVisit }: { project: Project; onClose: () => void; onVisit: () => void }) {
+function Residences({ project, onClose, onVisit }: { project: Project; onClose: () => void; onVisit: () => void }) {
   const navigate = useNavigate();
   const rows = useMemo(
     () =>
@@ -188,114 +157,90 @@ function ResidencesPanel({ project, onClose, onVisit }: { project: Project; onCl
     navigate(`/unit/${unitId}?tower=${towerId}${view >= 0 ? `&view=${view}` : ''}`);
   };
   return (
-    <>
-      <Head kicker="Residences" title={`Homes at ${project.name}`} onClose={onClose} />
-      <Body>
-        <div className="space-y-3">
-          {rows.map(({ type, total, open }) => (
-            <div key={type.id} className="rounded-2xl border border-white/8 bg-white/[0.04] p-4">
-              <div className="flex gap-4">
-                <div className="size-[84px] shrink-0 rounded-xl bg-ink-950/40 p-2">
-                  <PlanThumb type={type} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-display text-[20px]">{type.name}</span>
-                    {open[0] && <span className="text-[12px] text-white/60">from <span className="font-semibold text-white">{formatINR(open[0].price)}</span></span>}
-                  </div>
-                  <div className="mt-1 text-[12px] text-white/60">
-                    {formatArea(type.carpetArea)} carpet · {type.beds} bed · {type.baths} bath
-                  </div>
-                  <div className="mt-1 text-[12px] text-white/60">
-                    <span className="text-emerald-300">{open.length}</span> of {total} homes available
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={!open[0]}
-                onClick={() => open[0] && show(open[0].id, open[0].towerId)}
-                className="mt-3.5 flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-white/10 text-[11px] font-semibold tracking-[0.16em] uppercase transition-colors hover:bg-white/16 disabled:opacity-40"
-              >
-                See this home in 3D <span aria-hidden>→</span>
-              </button>
-            </div>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={onVisit}
-          className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-brass-400 text-[11px] font-bold tracking-[0.18em] text-ink-950 uppercase transition-colors hover:bg-brass-300"
-        >
-          Book a visit
-        </button>
-        <Note>Prices and availability are sample data. Point to or tap a floor on the tower to see its homes.</Note>
-      </Body>
-    </>
+    <Sheet title="Residences" onClose={onClose}>
+      {rows.map(({ type, total, open }) => (
+        <section key={type.id} className="border-t border-(--s-line) py-6 first:border-0 first:pt-0">
+          <div className="mx-auto w-[260px]">
+            <PlanThumb type={type} />
+          </div>
+          <div className="mt-6 flex items-baseline justify-between gap-3">
+            <h3 className="font-display text-[22px] leading-7">{type.name}</h3>
+            <span className="text-[16px] tabular-nums">{open[0] ? `from ${formatINR(open[0].price)}` : 'Sold out'}</span>
+          </div>
+          <p className="mt-1 text-[14px] leading-5 text-(--s-ink2)">
+            {formatArea(type.carpetArea)} carpet, {type.beds} bedrooms, {type.baths} bathrooms
+          </p>
+          <p className="text-[14px] leading-5 text-(--s-ink2) tabular-nums">
+            {open.length} of {total} open
+          </p>
+          <button
+            type="button"
+            disabled={!open[0]}
+            onClick={() => open[0] && show(open[0].id, open[0].towerId)}
+            className="mt-4 h-11 w-full rounded-[10px] bg-(--s-raise) text-[15px] font-medium transition-[background-color,color] duration-150 hover:bg-(--s-pick) disabled:opacity-50"
+          >
+            See this home in 3D
+          </button>
+        </section>
+      ))}
+      <Action onClick={onVisit}>Book a visit</Action>
+      <Small>Prices and availability are sample data.</Small>
+    </Sheet>
   );
 }
 
-function LocationPanel({ project, onClose }: { project: Project; onClose: () => void }) {
+function Location({ project, onClose }: { project: Project; onClose: () => void }) {
   const loc = project.location;
   return (
-    <>
-      <Head kicker="Location" title={project.city} onClose={onClose} />
-      <Body>
-        {loc ? (
-          <>
-            <p className="text-[13px] leading-relaxed text-white/75">{loc.address}</p>
-            <ul className="mt-4 divide-y divide-white/8 rounded-2xl border border-white/8 bg-white/[0.04]">
-              {loc.nearby.map((n) => (
-                <li key={n.name} className="flex items-center justify-between gap-3 px-4 py-3">
-                  <span className="min-w-0">
-                    <span className="block truncate text-[13px] text-white">{n.name}</span>
-                    <span className="block text-[10px] tracking-[0.2em] text-white/45 uppercase">{n.kind}</span>
-                  </span>
-                  <span className="shrink-0 text-[13px] text-white/80 tabular-nums">
-                    {n.minutes} <span className="text-white/45">min</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc.address)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-white/10 text-[11px] font-semibold tracking-[0.16em] uppercase transition-colors hover:bg-white/16"
-            >
-              Open in Google Maps <span aria-hidden>↗</span>
-            </a>
-            <Note>Sample address and typical drive times, for the demo.</Note>
-          </>
-        ) : (
-          <p className="text-[13px] text-white/60">Location details coming soon.</p>
-        )}
-      </Body>
-    </>
+    <Sheet title="Location" onClose={onClose}>
+      <Terrain className="sheet-figure mx-auto -mt-4 mb-2 w-[280px]" label="City blocks rising around the pointer" />
+      {loc ? (
+        <>
+          <p className="text-[16px] leading-6 text-(--s-ink2)">{loc.address}</p>
+          <ul className="mt-6 border-t border-(--s-line)">
+            {loc.nearby.map((n) => (
+              <li key={n.name} className="flex items-baseline justify-between gap-4 border-b border-(--s-line) py-3">
+                <span className="min-w-0">
+                  <span className="block text-[15px] leading-6">{n.name}</span>
+                  <span className="block text-[13px] leading-4 text-(--s-mute)">{n.kind}</span>
+                </span>
+                <span className="shrink-0 text-[15px] tabular-nums">{n.minutes} min</span>
+              </li>
+            ))}
+          </ul>
+          <a
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc.address)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-6 flex h-11 w-full items-center justify-center rounded-[10px] bg-(--s-raise) text-[15px] font-medium transition-[background-color,color] duration-150 hover:bg-(--s-pick)"
+          >
+            Open in Google Maps
+          </a>
+          <Small>Sample address and typical drive times, for the demo.</Small>
+        </>
+      ) : (
+        <p className="text-[15px] text-(--s-ink2)">Location details to follow.</p>
+      )}
+    </Sheet>
   );
 }
 
-function AmenitiesPanel({ project, onClose }: { project: Project; onClose: () => void }) {
+function Amenities({ project, onClose }: { project: Project; onClose: () => void }) {
   return (
-    <>
-      <Head kicker="Amenities" title="Life at the estate" onClose={onClose} />
-      <Body>
-        <div className="grid grid-cols-2 gap-3">
-          {(project.amenities ?? []).map((g) => (
-            <div key={g.group} className="rounded-2xl border border-white/8 bg-white/[0.04] p-4">
-              <div className="text-[10px] font-semibold tracking-[0.24em] text-brass-300 uppercase">{g.group}</div>
-              <ul className="mt-2.5 space-y-1.5">
-                {g.items.map((i) => (
-                  <li key={i} className="text-[12.5px] leading-snug text-white/80">
-                    {i}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-        <Note>Sample amenities, for the demo.</Note>
-      </Body>
-    </>
+    <Sheet title="Amenities" onClose={onClose}>
+      {(project.amenities ?? []).map((g) => (
+        <section key={g.group} className="grid grid-cols-[112px_1fr] gap-4 border-t border-(--s-line) py-4">
+          <h3 className="text-[15px] leading-6 font-medium">{g.group}</h3>
+          <ul>
+            {g.items.map((i) => (
+              <li key={i} className="text-[15px] leading-6 text-(--s-ink2)">
+                {i}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      <Small>Sample amenities, for the demo.</Small>
+    </Sheet>
   );
 }

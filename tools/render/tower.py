@@ -24,6 +24,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import finish  # noqa: E402
 import outside  # noqa: E402
 
 OUT = os.path.join(HERE, "cache", "tower")
@@ -712,7 +713,32 @@ def materials():
     M["litLobby"] = emitter("litLobby", "#ffb060", 0.3)
     M["uplight"] = emitter("uplight", "#ffb765", 0.0)
     M["ledWarm"] = emitter("ledWarm", "#ffa04a")
+    weather(M)
     return M
+
+
+def weather(M):
+    """
+    The same finish as the rooms (finish.py), at a building's scale: stone that drifts in tone
+    and polish, shade gathered under slabs and in corners, light coming through curtains and
+    leaves, and metal and glass that brighten the flatter you look along them.
+    """
+    for k in ("stone", "stoneDark", "coreGrey"):
+        finish.smudge(M[k], 0.07, 0.5)
+        finish.occlude(M[k], 0.42, 0.7)
+    finish.drift(M["stone"], 0.07, 0.09, (1, 1, 0.3))
+    for k in ("cream", "soffit", "spandrel", "reveal"):
+        finish.drift(M[k], 0.06, 0.4)
+        finish.occlude(M[k], 0.4, 0.5)
+    finish.polish(M["spandrel"], 0.5, 0.06)
+    for k in ("metal", "rail"):
+        finish.smudge(M[k], 0.06, 2.0)
+        finish.polish(M[k], 0.35, 0.12)
+    for k in CURTAINS:
+        finish.through(M[k], 0.4, (1.0, 0.93, 0.82, 1.0))
+    for k in ("leaf", "leafLight", "palmLeaf"):
+        finish.drift(M[k], 0.25, 0.8)
+        finish.through(M[k], 0.38, (1.0, 1.0, 0.65, 1.0))
 
 
 # How bright each kind of light burns, by time of day.
@@ -737,12 +763,12 @@ def lighting(scene, time, sun):
         sun.data.angle = math.radians(size)
 
     if time == "day":
-        outside.world(scene, outside.SKY, 142.0 - 25.0, 0.95, (0.10, 0.12, 0.08))
-        aim(112, 42, 8.5, (1.0, 0.91, 0.79), 0.55)
+        outside.world(scene, outside.DAY, 142.0 - 25.0, 0.95, (0.10, 0.12, 0.08))
+        aim(112, 42, 8.5, (1.0, 0.91, 0.79), 1.1)
         scene.view_settings.exposure = 0.12
     elif time == "sunset":
         outside.world(scene, "qwantani_sunset_puresky_4k.hdr", 129.0, 0.5, (0.03, 0.035, 0.022))
-        aim(99, 11, 2.6, (1.0, 0.64, 0.38), 0.9)
+        aim(99, 11, 2.6, (1.0, 0.64, 0.38), 1.8)
         scene.view_settings.exposure = 0.75
     else:
         w = bpy.data.worlds.new("night")
@@ -859,6 +885,7 @@ def main():
     cy.caustics_reflective = cy.caustics_refractive = False
     cy.adaptive_threshold = 0.02 if draft else 0.01
     outside.look(scene)
+    finish.develop(scene, threshold=1.0, strength=0.09, size=0.45)
     r = scene.render
     r.film_transparent = True
     r.resolution_x = int(round(SRC_W * scale))
@@ -906,6 +933,8 @@ def main():
             r.border_min_x, r.border_max_x = x0 / SRC_W, x1 / SRC_W
             r.border_min_y, r.border_max_y = 1 - y1 / SRC_H, 1 - y0 / SRC_H
             r.filepath = os.path.join(OUT, f"{'draft-' if draft else ''}{opts.get('tag', '')}{name}{'-' + card if card else ''}-{time}.png")
+            # (No bloom on cut-out plants: it would spill past their outline.)
+            r.use_compositing = not card
             print("rendering", r.filepath, flush=True)
             bpy.ops.render.render(write_still=True)
     print("done", flush=True)

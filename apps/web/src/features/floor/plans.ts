@@ -28,7 +28,9 @@ export type { Side };
 
 /** Plan units per foot. */
 export const SCALE = 8;
-const MARGIN: Pt = [100, 90];
+/** Room round the floor for what lies on each side of it: left and right, top, bottom. */
+const MARGIN: Pt = [84, 54];
+const BELOW = 84;
 
 export interface PlanRoom extends Rect {
   name: string;
@@ -131,7 +133,7 @@ function build(project: Project, plateId: string): FloorDrawing {
   const corePts = [...solid, ...inside].flatMap((c) => [[c.box.x, c.box.y], [c.box.x + c.box.w, c.box.y + c.box.h]] as Pt[]);
   return {
     width: PW * SCALE + MARGIN[0] * 2,
-    height: PH * SCALE + MARGIN[1] * 2,
+    height: PH * SCALE + MARGIN[1] + BELOW,
     plate: box({ x: 0, y: 0, w: PW, h: PH }),
     // The slab follows the homes, the core and the lobby, unless the plate gives its outline.
     slab: (
