@@ -14,7 +14,7 @@ const area = () =>
       throw e;
     }));
 
-/** Where it is: the live map of the area, and the places round it, each a drive you can watch. */
+/** Where it is: the live map of the (imaginary) area, and the places round it, each a drive you can watch. */
 export function Location({ project, onClose }: { project: Project; onClose: () => void }) {
   const loc = project.location;
   const [data, setData] = useState<AreaData | null>(null);
@@ -59,11 +59,11 @@ export function Location({ project, onClose }: { project: Project; onClose: () =
         {data && !failed && <AreaMap data={data} stops={stops} picked={picked} onPick={setPicked} onDrive={onDrive} onFail={fail} />}
         {failed && <p className="absolute inset-0 grid place-items-center text-[14px] text-(--s-ink2)">The map didn&rsquo;t load. The places are listed below.</p>}
         {data && !failed && (
-          <p className={`pointer-events-none absolute bottom-3 left-5 text-[13px] leading-5 text-(--s-ink2) transition-opacity duration-300 sm:left-7 ${picked ? 'opacity-0' : ''}`}>Tap a place to drive there, drag to turn the map</p>
+          <p className={`pointer-events-none absolute bottom-3 left-5 text-[13px] leading-5 text-(--s-ink2) transition-opacity duration-300 sm:left-7 ${picked ? 'opacity-0' : ''}`}>
+            Tap a place to drive there<span className="max-sm:hidden">, drag to turn the map</span>
+          </p>
         )}
-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="absolute right-3 bottom-2.5 rounded-[5px] bg-[#0b0f19]/70 px-1.5 py-0.5 text-[11px] leading-4 text-(--s-ink2) hover:text-(--s-ink)">
-          © OpenStreetMap contributors
-        </a>
+        <p className="pointer-events-none absolute right-3 bottom-3 rounded-[5px] bg-[#0b0f19]/70 px-1.5 py-0.5 text-[11px] leading-4 text-(--s-ink2)">Imaginary map</p>
       </Window>
       <Body>
         <p className="text-[15px] leading-6 text-(--s-ink2)">{loc.address}</p>
@@ -72,7 +72,7 @@ export function Location({ project, onClose }: { project: Project; onClose: () =
             const mine = n.name === picked;
             const km = data?.places[n.name]?.km;
             return (
-              <li key={n.name}>
+              <li key={n.name} className="min-[420px]:last:odd:col-span-2">
                 <button
                   type="button"
                   data-picked={mine ? n.minutes : undefined}
@@ -99,21 +99,24 @@ export function Location({ project, onClose }: { project: Project; onClose: () =
               </li>
             );
           })}
-          <li>
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc.address)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex h-16 items-center justify-between gap-3 rounded-[12px] border border-(--s-line) px-4 text-[14px] leading-[18px] font-medium transition-colors duration-150 hover:bg-(--s-raise)"
-            >
-              Open in Google Maps
-              <svg viewBox="0 0 18 18" className="size-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M5.500 12.500l7-7M6.500 5.500h6v6" />
-              </svg>
-            </a>
-          </li>
+          {/* (An imaginary address is nowhere to be found.) */}
+          {!project.demo && (
+            <li>
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc.address)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-16 items-center justify-between gap-3 rounded-[12px] border border-(--s-line) px-4 text-[14px] leading-[18px] font-medium transition-colors duration-150 hover:bg-(--s-raise)"
+              >
+                Open in Google Maps
+                <svg viewBox="0 0 18 18" className="size-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M5.500 12.500l7-7M6.500 5.500h6v6" />
+                </svg>
+              </a>
+            </li>
+          )}
         </ul>
-        <Small>Sample address. Distances follow the real roads; the minutes are typical drive times.</Small>
+        <Small>{project.demo ? 'The address, the map and every place on it are made up.' : 'Distances are by road; the minutes are typical drive times.'}</Small>
       </Body>
     </>
   );

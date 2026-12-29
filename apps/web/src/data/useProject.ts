@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { aravaliCrest, assemble, publicProject, type Project, type SiteData } from '@re/shared';
+import { kingHeights, assemble, publicProject, type Project, type SiteData } from '@re/shared';
 
 /**
  * Where the site's words, prices and availability come from:
@@ -10,12 +10,12 @@ import { aravaliCrest, assemble, publicProject, type Project, type SiteData } fr
 type Source = 'asking' | 'live' | 'none' | 'down';
 
 const KEPT = 're:project';
-const sample = publicProject(aravaliCrest);
+const sample = publicProject(kingHeights);
 
 function kept(): { text: string; project: Project } | null {
   try {
     const text = localStorage.getItem(KEPT);
-    return text ? { text, project: assemble(aravaliCrest, JSON.parse(text) as SiteData) } : null;
+    return text ? { text, project: assemble(kingHeights, JSON.parse(text) as SiteData) } : null;
   } catch {
     return null;
   }
@@ -42,7 +42,7 @@ export async function refresh() {
     if (!r.ok) throw new Error(String(r.status));
     const text = await r.text();
     if (text === last) return useSite.setState({ source: 'live', ready: true });
-    useSite.setState({ project: assemble(aravaliCrest, JSON.parse(text) as SiteData), source: 'live', ready: true });
+    useSite.setState({ project: assemble(kingHeights, JSON.parse(text) as SiteData), source: 'live', ready: true });
     last = text;
     localStorage.setItem(KEPT, text);
   } catch {

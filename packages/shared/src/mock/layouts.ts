@@ -463,5 +463,5 @@ export const PLATE_LAYOUT: PlateLayout = {
     { kind: 'lift', label: 'Lift 3', box: { x: W3 + 20, y: LOBBY_Y - 9.5, w: 9, h: 9 } },
     { kind: 'lobby', label: 'Lift lobby', box: { x: W3, y: LOBBY_Y, w: CORE, h: 9 } },
   ],
-  edges: { top: 'Central park', right: 'City skyline', bottom: 'Garden court', left: 'Aravali ridge' },
+  edges: { top: 'Central park', right: 'City skyline', bottom: 'Garden court', left: 'Moonlit Bay' },
 };

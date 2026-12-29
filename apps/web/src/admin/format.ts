@@ -111,7 +111,7 @@ const FIELD: Record<string, [string, (v: unknown) => string]> = {
   reraNo: ['RERA number', plain],
   reraAuthority: ['RERA authority', plain],
   reraUrl: ['RERA website', plain],
-  demo: ['Marked as sample data', (v) => (v ? 'yes' : 'no')],
+  demo: ['Marked as imaginary', (v) => (v ? 'yes' : 'no')],
   beds: ['Bedrooms', plain],
   baths: ['Bathrooms', plain],
 };

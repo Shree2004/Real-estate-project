@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { aravaliCrest, can, formatINR, type AdminHome } from '@re/shared';
+import { kingHeights, can, formatINR, type AdminHome } from '@re/shared';
 import { PlanArt, PlanOverlay } from '../features/floor/FloorPlan';
 import { drawingFor } from '../features/floor/plans';
 import { wordsOf } from './api';
@@ -17,8 +17,8 @@ export function FloorFigure({ homes, active, onHover, onPick, dimmed = NOBODY }:
   const [k, setK] = useState(0);
   const { towerId, floorNumber } = homes[0];
   const drawing = useMemo(() => {
-    const tower = aravaliCrest.towers.find((t) => t.id === towerId)!;
-    return drawingFor(aravaliCrest, tower.floors[floorNumber - 1].floorPlateId);
+    const tower = kingHeights.towers.find((t) => t.id === towerId)!;
+    return drawingFor(kingHeights, tower.floors[floorNumber - 1].floorPlateId);
   }, [towerId, floorNumber]);
   useEffect(() => {
     const ro = new ResizeObserver(([e]) => setK(e.contentRect.width / drawing.width));

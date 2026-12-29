@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { allIn, aravaliCrest, can, formatINR, roomArea, roomFeet, type AdminHome, type Change, type LayoutRoom, type RoomSizes } from '@re/shared';
+import { allIn, kingHeights, can, formatINR, roomArea, roomFeet, type AdminHome, type Change, type LayoutRoom, type RoomSizes } from '@re/shared';
 import { get, wordsOf } from './api';
 import { FloorFigure } from './Floor';
 import { ago, changeWords, count, feet, plural, rupees, STATUSES, mid } from './format';
@@ -9,7 +9,7 @@ import { Card, Empty, Feet, Field, H2, Icon, Input, linkButton, Money, Num, Page
 
 /** The rooms of a type as drawn, each with its size in inches. */
 export function roomsOf(typeId: string): { name: string; size: [number, number]; room: LayoutRoom }[] {
-  const l = aravaliCrest.unitTypes.find((t) => t.id === typeId)?.layout;
+  const l = kingHeights.unitTypes.find((t) => t.id === typeId)?.layout;
   return l ? [...l.rooms, ...l.outdoor].map((r) => ({ name: r.name, size: roomFeet(r).map((f) => Math.round(f * 12)) as [number, number], room: r })) : [];
 }
 

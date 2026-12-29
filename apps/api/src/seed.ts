@@ -1,10 +1,10 @@
-import { aravaliCrest, type Project } from '@re/shared';
+import { kingHeights, type Project } from '@re/shared';
 import type { Db } from './db';
 
-export const PROJECT = aravaliCrest.id;
+export const PROJECT = kingHeights.id;
 
 /** Moves the sample project of the code into an empty database: every tower, type and home. */
-export async function seed(db: Db, p: Project = aravaliCrest) {
+export async function seed(db: Db, p: Project = kingHeights) {
   if ((await db.query('select 1 from projects where id = $1', [p.id])).length) return;
   await db.tx(async (t) => {
     await t.query(

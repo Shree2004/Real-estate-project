@@ -2,6 +2,8 @@
 
 Interactive sales experience for builders and brokers: photoreal tower → floor plan → 3D unit → 360° walkthrough, with an admin panel at `/admin`.
 
+**King Heights, Parel, is imaginary.** The building, its address, the places round it, the map, the prices and the availability are made up for the showcase, and the site says so on every page. Its words are in `packages/shared/src/mock/kingHeights.ts`, or in Settings once the API runs.
+
 ## Structure
 
 ```
@@ -56,7 +58,7 @@ Both towers are modelled in 3D from the developer's render (an artist's impressi
 In `components/panels/`:
 
 - **Residences**: tap a room on the plan to see inside it, then walk in. The pictures are taken in the walkthrough.
-- **Location**: a live map of the real roads round the site. Pick a place and the view turns towards it, the way there lights up and a car drives it. `area.ts` is the geometry, `areaGL.ts` draws it (WebGL 2), `AreaMap.tsx` moves it. Without WebGL 2 the list of places stays.
+- **Location**: a live map of an imaginary city round the site. Pick a place and the view turns towards it, the way there lights up and a car drives it. `area.ts` is the geometry, `areaGL.ts` draws it (WebGL 2), `AreaMap.tsx` moves it. Without WebGL 2 the list of places stays.
 - **Amenities**: a picture for each group of amenities, by its name (`/assets/amenities/<group>.webp`), and a sign for each amenity (`signs.tsx`).
 
 The pictures come from Blender and the walkthrough:
@@ -68,12 +70,7 @@ python -P tools/render/publish_extras.py
 
 `amenities.py` takes one or more of `clubhouse`, `wellness`, `outdoors`, `everyday` (`kit.py` holds what the scenes share). Run one at a time: two together fill a 4 GB graphics card.
 
-The map file is made by `python -P tools/map/build_map.py` from three answers of the [Overpass API](https://overpass-api.de), kept in `tools/map/cache/` (not committed). Ask again with `[out:json][timeout:120];(…);out geom;` and:
-
-- `r1.json`: `way["highway"~"^(motorway|trunk|primary|secondary|tertiary)(_link)?$"](28.36,76.98,28.585,77.20);`
-- `r3.json`: `way["highway"~"^(residential|unclassified|service|living_street)$"](28.392,77.045,28.425,77.09);` and, over the first area, `way["railway"~"^(subway|light_rail|rail)$"]`, `way["natural"~"^(water|wood)$"]`, `way["landuse"="forest"]`, `way["leisure"~"^(park|golf_course|nature_reserve)$"]`
-
-The site and the places are listed at the top of the script. Map data © OpenStreetMap contributors, under the [ODbL](https://www.openstreetmap.org/copyright): the credit on the map has to stay.
+The map is imaginary. `python -P tools/map/imagine.py` makes up the whole city (coast, roads, metro lines, parks) and the way to each place, and writes `public/assets/map/map.json`; no real map data goes into it. The places are listed at the top of the script, by the same names as in `packages/shared/src/mock/kingHeights.ts`. `--look picture.png` also draws the city from above.
 
 ## Homes and floor plans
 

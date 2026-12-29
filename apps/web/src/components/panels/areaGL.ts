@@ -83,7 +83,7 @@ export interface AreaGL {
   size(w: number, h: number, dpr: number): void;
   /** The ground, and the view everything after it is drawn from. */
   begin(c: Camera): void;
-  /** Roads of a class (0–4), or the metro lines (5, dashed). */
+  /** Roads of a class (0–4), the metro lines (5, dashed) or the coast (6). */
   roads(kind: number, wide: number, ink: Ink): void;
   /** The way to a place, as far as `upto` metres. */
   way(w: Way, upto: number, wide: number, ink: Ink): void;
@@ -137,7 +137,7 @@ export function areaGL(canvas: HTMLCanvasElement, data: AreaData): AreaGL | null
     const buffer = put(new Float32Array(all));
     return runs.map((r): Run => ({ ...r, buffer }));
   };
-  const kinds = pieces([...data.roads, data.metro]);
+  const kinds = pieces([...data.roads, data.metro, data.shore]);
   const ways = new Map<Way, Run>();
   const corners = put(new Float32Array([-1, 0, 1, 0, -1, 1, 1, 1]));
   const lines = gl.createVertexArray();
@@ -230,7 +230,7 @@ export function areaGL(canvas: HTMLCanvasElement, data: AreaData): AreaGL | null
       gl.disable(gl.STENCIL_TEST);
       paint([0, 0, 0, 0]);
       gl.enable(gl.STENCIL_TEST);
-      for (const [s, ink] of [[wood, [0.33, 0.57, 0.41, 0.26]], [water, [0.29, 0.54, 0.75, 0.5]]] as [typeof wood, Ink][]) {
+      for (const [s, ink] of [[wood, [0.33, 0.57, 0.41, 0.26]], [water, [0.25, 0.47, 0.67, 0.42]]] as [typeof wood, Ink][]) {
         gl.clear(gl.STENCIL_BUFFER_BIT);
         gl.colorMask(false, false, false, false);
         gl.stencilFunc(gl.ALWAYS, 0, 1);

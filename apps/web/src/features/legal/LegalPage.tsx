@@ -33,27 +33,31 @@ export function LegalPage() {
         <div className="mt-6 space-y-10">
           {project.demo && (
             <section className="text-[16px] leading-7 text-white/80">
-              <strong className="font-semibold text-white">This is a demonstration.</strong> {project.name}, its homes, prices, availability and RERA number are sample data
-              made up to show how this site works. Nothing here is an offer for sale. {saves ? 'What you enter on the Book a visit form is saved, as the privacy notice below explains.' : 'Nothing you enter is sent or saved.'}
+              <strong className="font-semibold text-white">This is a showcase, and {project.name} is imaginary.</strong> The building, its address, the map and the places round it,
+              the homes, prices and availability are all made up to show how a site like this works. Any likeness to a real project or place is by chance. Nothing here is for sale. {saves ? 'What you enter on the Book a visit form is saved, as the privacy notice below explains.' : 'Nothing you enter is sent or saved.'}
             </section>
           )}
 
           <Part id="rera" title="RERA registration">
-            <p>
-              {project.name} is registered
-              {project.reraAuthority ? <> with the {project.reraAuthority}</> : null} under the Real Estate (Regulation and Development) Act, 2016, registration no.{' '}
-              <span className="text-white">{project.reraNo}</span>.
-              {project.reraUrl && (
-                <>
-                  {' '}
-                  You can check the registration and the approved plans at{' '}
-                  <a href={project.reraUrl} target="_blank" rel="noreferrer" className="text-brass-300 underline underline-offset-2">
-                    {project.reraUrl.replace(/^https?:\/\//, '')}
-                  </a>
-                  .
-                </>
-              )}
-            </p>
+            {project.demo ? (
+              <p>{project.name} doesn&rsquo;t exist, so it has no RERA registration and can&rsquo;t be booked or bought.</p>
+            ) : (
+              <p>
+                {project.name} is registered
+                {project.reraAuthority ? <> with the {project.reraAuthority}</> : null} under the Real Estate (Regulation and Development) Act, 2016, registration no.{' '}
+                <span className="text-white">{project.reraNo}</span>.
+                {project.reraUrl && (
+                  <>
+                    {' '}
+                    You can check the registration and the approved plans at{' '}
+                    <a href={project.reraUrl} target="_blank" rel="noreferrer" className="text-brass-300 underline underline-offset-2">
+                      {project.reraUrl.replace(/^https?:\/\//, '')}
+                    </a>
+                    .
+                  </>
+                )}
+              </p>
+            )}
           </Part>
 
           <Part id="disclaimer" title="Disclaimer">
@@ -72,7 +76,7 @@ export function LegalPage() {
               <li>Availability is shown for guidance and is confirmed only at booking.</li>
               <li>Drive times are typical and depend on traffic.</li>
               <li>
-                Nothing on this site is an offer, a contract or a promise. Please check every detail with {dev} and on the RERA website before you decide.
+                Nothing on this site is an offer, a contract or a promise.{!project.demo && <> Please check every detail with {dev} and on the RERA website before you decide.</>}
               </li>
             </ul>
           </Part>

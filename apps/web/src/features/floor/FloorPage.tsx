@@ -399,7 +399,7 @@ export function FloorPage() {
         )}
         {listed && (
           <div className="mt-auto shrink-0 px-2 text-[12px] leading-4 text-white/75 [@media(max-height:520px)]:hidden">
-            <p>Sample availability and prices</p>
+            {project.demo && <p>Prices and availability are made up</p>}
             <LegalLine className="" />
           </div>
         )}

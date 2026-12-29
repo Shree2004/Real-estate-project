@@ -40,7 +40,7 @@ About 8: the privacy notice says details are kept only as long as the enquiry ne
 | **A home** | Status, who it is held for or sold to, price, parking, other charges, GST and the total; areas; every room's size; parking spaces, furnishing, possession and private notes; and its history |
 | **Home types** | Name, beds, baths, carpet area and room sizes of the 3 BHK and 2 BHK. Every home follows its type unless it has a value of its own |
 | **Enquiries** | Every request from the site: stage, who handles it, visit, follow-up, notes and calls, the wording they agreed to. Visits by day. Marking one Booked offers to mark the home sold. "Erase this person's details" removes a person for good |
-| **Settings** | Name, address, phone, WhatsApp, RERA, places nearby, amenities, and the "these are samples" notice |
+| **Settings** | Name, address, phone, WhatsApp, RERA, places nearby, amenities, and the "imaginary project" notice |
 | **People** | Invite, change role, switch off, new password link |
 | **Activity** | Who changed what, and when. It cannot be altered or deleted, not even by the Owner |
 
@@ -82,7 +82,7 @@ The site on Vercel has no server behind it yet, so it keeps showing the sample h
 1. You make a Neon account (or another Postgres server) and choose a host for the API. You keep the passwords; I only need the connection set as a secret.
 2. Set `DATABASE_URL`, `NODE_ENV=production`, `SETUP_KEY`, `SITE` and, behind a host's proxy, `TRUST_PROXY=1`: see `apps/api/.env.example`.
 3. Send `/api` to the API in `vercel.json`, above the rule that sends everything to the page.
-4. Real price list, statuses, RERA number and phone numbers; then switch off the samples notice in Settings.
+4. Real price list, statuses, RERA number and phone numbers; then switch off the imaginary-project notice in Settings. The map on the Location panel is made up too (`tools/map/imagine.py`): a real project needs a real one.
 5. A lawyer confirms the privacy notice and the consent wording (DPDP Act, 2023).
 6. Turn on `STRICT_PASSWORDS` in `packages/shared/src/admin.ts` (at least 10 characters, nothing easy to guess), and have everyone with a short password choose a new one.
 7. Daily backups, one of them restored as a test. Test every role at the live address. Then remove the `noindex` that keeps the site out of search engines.

@@ -1,14 +1,18 @@
 /**
- * The map of the area: the real roads round the site (tools/map/build_map.py makes the file from
- * OpenStreetMap), seen at a slant from the air, like a model on a table. Distances are metres
- * east (x) and south (y) of the site.
+ * The map of the area: an imaginary city round the site (tools/map/imagine.py makes it up), seen at
+ * a slant from the air, like a model on a table. Distances are metres east (x) and south (y) of
+ * the site.
  */
 export interface AreaData {
   /** Lines as x, y, x, y…: motorways, main roads, secondary, tertiary, and the streets round the site. */
   roads: number[][][];
   metro: number[][];
   water: number[][];
+  /** The coast, as lines. */
+  shore: number[][];
   wood: number[][];
+  /** Names written on the water. */
+  names: { text: string; at: [number, number] }[];
   places: Record<string, { at: [number, number]; km: number; way: number[] }>;
 }
 

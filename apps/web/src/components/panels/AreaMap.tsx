@@ -27,10 +27,11 @@ const ROADS: { w: number; ink: Ink; /** Only from this scale on (px per metre). 
   { w: 1, ink: [0.67, 0.72, 0.83, 0.24], from: 0.09 },
 ];
 const METRO: Ink = [0.52, 0.7, 1, 0.75];
+const COAST: Ink = [0.5, 0.78, 0.93, 0.55];
 const GOLD: Ink = [0.94, 0.81, 0.59, 1];
 
 /**
- * The area round the site as a model on a table: real roads, woods, water and metro lines, with
+ * The area round the site as a model on a table: roads, parks, water and metro lines, with
  * traffic on the main roads. Pick a place (here or in the list) and the model turns towards it,
  * the way there lights up, and a car drives it. Dragging turns the model.
  */
@@ -94,6 +95,8 @@ export function AreaMap({ data, stops, picked, onPick, onDrive, onFail }: { data
     let last = performance.now();
     let clock = 0;
     let told = -1;
+    let named = 0;
+    const face = getComputedStyle(host).fontFamily;
     let framed = '';
     /** Where each pin was last put. */
     const put = new Map<HTMLElement, string>();
@@ -143,6 +146,7 @@ export function AreaMap({ data, stops, picked, onPick, onDrive, onFail }: { data
 
       // ---- The ground, its roads and the traffic on them.
       map.begin(c);
+      map.roads(6, 1.5, COAST);
       const wide = Math.min(2.2, Math.max(0.9, Math.pow(c.k / 0.04, 0.35)));
       for (let i = 4; i >= 0; i--) {
         const road = ROADS[i];
@@ -161,6 +165,27 @@ export function AreaMap({ data, stops, picked, onPick, onDrive, onFail }: { data
         });
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
+
+      // ---- The names on the water, out of the way of a drive and of the pins.
+      named = Math.min(1, Math.max(0, named + (place ? -dt : dt) * 3));
+      if (named > 0) {
+        g.font = `500 13px ${face}`;
+        g.letterSpacing = '0.04em';
+        g.textAlign = 'center';
+        g.fillStyle = `rgba(172,208,232,${(0.8 * named).toFixed(3)})`;
+        for (const n of data.names) {
+          const p = v.at(n.at[0], n.at[1]);
+          if (!p) continue;
+          const half = g.measureText(n.text).width / 2;
+          if (p[0] < half + 8 || p[0] > w - half - 8 || p[1] < 70 || p[1] > h - 40) continue;
+          const under = stops.some((s) => {
+            const at = data.places[s.name]?.at;
+            const q = at && v.at(at[0], at[1]);
+            return !!q && Math.abs(q[0] - p[0]) < half + 18 && q[1] > p[1] - 10 && q[1] - stems[s.name] - 32 < p[1];
+          });
+          if (!under) g.fillText(n.text, p[0], p[1]);
+        }
+      }
 
       // ---- The way there, and the car on it.
       if (way && place) {
@@ -247,7 +272,7 @@ export function AreaMap({ data, stops, picked, onPick, onDrive, onFail }: { data
       onPointerUp={up}
       onPointerCancel={() => (live.current.held = null)}
     >
-      <canvas ref={canvas} className={`absolute inset-0 size-full transition-opacity duration-700 ${seen ? '' : 'opacity-0'}`} role="img" aria-label="Map of the roads round the site" />
+      <canvas ref={canvas} className={`absolute inset-0 size-full transition-opacity duration-700 ${seen ? '' : 'opacity-0'}`} role="img" aria-label="Imaginary map of the roads round the site" />
       <canvas ref={over} className="pointer-events-none absolute inset-0 size-full" aria-hidden />
       {stops.map((s) => {
         const mine = s.name === picked;

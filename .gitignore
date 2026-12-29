@@ -13,8 +13,5 @@ tools/render/cache/
 # Python bytecode from the render tools
 __pycache__/
 
-# Street data downloaded for the Location map (tools/map/build_map.py)
-tools/map/cache/
-
 # The admin database on this computer
 apps/api/.data/

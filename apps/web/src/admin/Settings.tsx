@@ -52,7 +52,7 @@ export function Settings() {
           </div>
           <div className="mt-6 border-t border-(--s-line) pt-5">
             <Check checked={now.demo} onChange={(e) => put({ demo: e.target.checked })}>
-              Say on every page that the homes and prices are samples. Turn this off only once the real, registered project is in here
+              Say on every page that the project is imaginary and its prices made up. Turn this off only once a real, registered project is in here
             </Check>
           </div>
         </Card>

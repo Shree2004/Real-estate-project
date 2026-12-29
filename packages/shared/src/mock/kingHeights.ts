@@ -2,8 +2,9 @@ import { LAYOUT_2BHK, LAYOUT_3BHK, PLATE_LAYOUT, SLOT_02 } from './layouts';
 import type { Floor, FloorPlate, FloorSlot, Project, TowerElevation, Unit, UnitStatus } from '../types';
 
 /**
- * Demo project used until the backend exists (Step 6).
- * Fictional: name, RERA number and availability are sample data.
+ * The showcase project: what a new database is filled with, and what the site shows without one.
+ * All of it is imaginary: the building, its address, the places round it (tools/map/imagine.py
+ * draws their map), the prices and the availability.
  */
 
 // Small deterministic PRNG so availability is stable between reloads.
@@ -76,28 +77,27 @@ function buildTower(t: (typeof TOWERS)[number]) {
 }
 const towers = TOWERS.map(buildTower);
 
-export const aravaliCrest: Project = {
+export const kingHeights: Project = {
+  // (Never shown. Databases already filled are keyed by it, so it keeps the project's first name.)
   id: 'proj-aravali-crest',
-  slug: 'aravali-crest',
-  name: 'Aravali Crest',
-  tagline: 'Residences above the ridge',
-  city: 'Gurugram',
-  reraNo: 'DEMO-RERA-0000 (placeholder)',
-  reraAuthority: 'Haryana Real Estate Regulatory Authority, Gurugram',
-  reraUrl: 'https://haryanarera.gov.in',
+  slug: 'king-heights',
+  name: 'King Heights',
+  tagline: 'Residences above the bay',
+  city: 'Parel',
+  reraNo: 'None (imaginary project)',
   demo: true,
   contact: { phone: '+91 00000 00000', whatsapp: '+91 00000 00000' },
-  // Sample: a fictional site on the Golf Course Extension, with typical drive times.
+  // Invented, like the map: the names must match those in tools/map/imagine.py.
   location: {
-    address: 'Sector 65, Golf Course Extension Road, Gurugram',
+    address: '1 Paper Lantern Lane, Parel',
     nearby: [
-      { name: 'Golf Course Extension Road', kind: 'Road', minutes: 2 },
-      { name: 'Sector 55–56 Rapid Metro', kind: 'Metro', minutes: 10 },
-      { name: 'Cyber City', kind: 'Offices', minutes: 22 },
-      { name: 'Artemis Hospital', kind: 'Hospital', minutes: 12 },
-      { name: 'Pathways School', kind: 'School', minutes: 15 },
-      { name: 'Ambience Mall', kind: 'Shopping', minutes: 25 },
-      { name: 'IGI Airport T3', kind: 'Airport', minutes: 40 },
+      { name: 'Banyan Avenue', kind: 'Road', minutes: 3 },
+      { name: 'Old Loom Metro', kind: 'Metro', minutes: 6 },
+      { name: 'Harbour Quarter', kind: 'Offices', minutes: 18 },
+      { name: 'Blue Heron Hospital', kind: 'Hospital', minutes: 11 },
+      { name: 'Paper Kite School', kind: 'School', minutes: 12 },
+      { name: 'Lantern Arcade', kind: 'Shopping', minutes: 20 },
+      { name: 'Cloudport Airport', kind: 'Airport', minutes: 35 },
     ],
   },
   amenities: [

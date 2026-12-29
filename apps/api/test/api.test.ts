@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { aravaliCrest, assemble, type AdminHome, type Enquiry, type Role, type SiteData } from '@re/shared';
+import { assemble, kingHeights, type AdminHome, type Enquiry, type Role, type SiteData } from '@re/shared';
 import { buildApp } from '../src/app';
 import { memoryDb, migrate, openDb, type Db } from '../src/db';
 import { seed } from '../src/seed';
@@ -238,13 +238,14 @@ describe('the website', () => {
     for (const secret of ['Buyer Name', 'Secret note', '777777', '@test.invalid', 'version']) assert.ok(!r.text.includes(secret), secret);
   });
   test('looks as before once put together', () => {
-    const p = aravaliCrest;
+    const p = kingHeights;
     const same = assemble(p, {
       details: { name: p.name, tagline: p.tagline, city: p.city, wordmark: p.branding.wordmark, address: p.location!.address, nearby: p.location!.nearby, amenities: p.amenities!, ...p.contact, reraNo: p.reraNo, reraAuthority: p.reraAuthority ?? '', reraUrl: p.reraUrl ?? '', demo: !!p.demo },
       types: p.unitTypes,
       units: p.units,
     });
-    assert.deepEqual(same, p);
+    // (An imaginary project has no regulator to name.)
+    assert.deepEqual(same, { reraAuthority: undefined, reraUrl: undefined, ...p });
   });
   test('the settings reach it, and only an Owner changes them', async () => {
     const { details } = (await owner.get('/admin/base')).body;
@@ -371,4 +372,32 @@ test('the data is still there after a restart, and two programs cannot open it a
     delete process.env.DATA_DIR;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a database from before King Heights takes the new words, and keeps what was typed in Settings', async () => {
+  const d = await memoryDb();
+  await migrate(d);
+  await seed(d);
+  const update = readFileSync(new URL('../migrations/002_king_heights.sql', import.meta.url), 'utf8');
+  const row = async () => (await d.query('select slug, name, tagline, city, address, rera_no, rera_authority, rera_url, nearby, wordmark, phone from projects'))[0];
+  const fresh = await row();
+  const names = ['Golf Course Extension Road', 'Sector 55–56 Rapid Metro', 'Cyber City', 'Artemis Hospital', 'Pathways School', 'Ambience Mall', 'IGI Airport T3'];
+  const old = async (over: { city?: string; nearby?: object[] } = {}) =>
+    d.query(
+      `update projects set slug = 'aravali-crest', name = 'Aravali Crest', tagline = 'Residences above the ridge', city = $1, address = 'Sector 65, Golf Course Extension Road, Gurugram',
+         rera_no = 'DEMO-RERA-0000 (placeholder)', rera_authority = 'Haryana Real Estate Regulatory Authority, Gurugram', rera_url = 'https://haryanarera.gov.in', nearby = $2::jsonb`,
+      [over.city ?? 'Gurugram', JSON.stringify(over.nearby ?? names.map((name) => ({ name, kind: 'x', minutes: 1 })))],
+    );
+  await old();
+  await d.tx((t) => t.run(update));
+  // The same words a new database starts with, place by place.
+  assert.deepEqual(await row(), fresh);
+  assert.equal((await d.query('select 1 from units')).length, 222);
+
+  const mine = { name: 'My own café', kind: 'Shopping', minutes: 4 };
+  await old({ city: 'Typed by hand', nearby: [mine, { name: 'Cyber City', kind: 'Offices', minutes: 22 }] });
+  await d.tx((t) => t.run(update));
+  const kept = await row();
+  assert.deepEqual([kept.city, kept.name, kept.nearby], ['Typed by hand', 'King Heights', [mine, { name: 'Harbour Quarter', kind: 'Offices', minutes: 18 }]]);
+  await d.close();
 });

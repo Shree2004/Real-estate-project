@@ -225,7 +225,7 @@ export function TowerSheet({ project, tower, view, onOpen, away }: { project: Pr
           <TimeToggle className="bg-(--s-raise)" />
           <div className="mt-3 px-3 text-(--s-mute) tiny:mt-2">
             <LegalLine className="gap-y-0.5" />
-            <p className="mt-1 text-[12px] leading-4">Sample availability and prices</p>
+            {project.demo && <p className="mt-1 text-[12px] leading-4">Prices and availability are made up</p>}
           </div>
         </div>
       </aside>

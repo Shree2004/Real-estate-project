@@ -11,7 +11,7 @@ export default defineConfig({
   preview: { proxy },
   server: {
     port: 5173,
-    // Project subdomains in dev: aravali-crest.localhost:5173
+    // Project subdomains in dev: king-heights.localhost:5173
     allowedHosts: ['.localhost'],
     proxy,
   },
