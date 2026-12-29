@@ -22,6 +22,8 @@ export interface LayoutRoom {
   kind: RoomKind;
   /** Corners in order (clockwise or not), in feet. */
   outline: Pt[];
+  /** The size to quote (feet along x and y), when it isn't simply that of the outline. */
+  size?: [number, number];
 }
 
 export interface Opening {
@@ -339,10 +341,23 @@ export function feetInches(ft: number): string {
   return i ? `${f}′ ${i}″` : `${f}′`;
 }
 
-/** "15′ 3″ × 16′ 11″" from a room's outline. */
-export function roomSize(room: LayoutRoom): string {
+/** A room's width and depth in feet: as entered in the admin panel, or else its outline's. */
+export function roomFeet(room: LayoutRoom): [number, number] {
   const b = bounds(room.outline);
-  return `${feetInches(b.w)} × ${feetInches(b.h)}`;
+  return room.size ?? [b.w, b.h];
+}
+
+/** A room's floor in square feet: that of its outline, grown or shrunk with the size entered for it. */
+export function roomArea(room: LayoutRoom): number {
+  if (!room.size) return area(room.outline);
+  const b = bounds(room.outline);
+  return (area(room.outline) * room.size[0] * room.size[1]) / (b.w * b.h);
+}
+
+/** "15′ 3″ × 16′ 11″" for a room. */
+export function roomSize(room: LayoutRoom): string {
+  const [w, d] = roomFeet(room);
+  return `${feetInches(w)} × ${feetInches(d)}`;
 }
 
 // ---------------------------------------------------------------- placing

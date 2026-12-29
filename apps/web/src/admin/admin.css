@@ -1,0 +1,122 @@
+/* The admin panel: plain white, in its own type, and nothing of the site's dark glass. Loaded with the panel only. */
+@import '@fontsource-variable/dm-sans';
+
+.desk {
+  --font-sans: 'DM Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --s-bg: #ffffff;
+  --s-raise: #f4f5f7;
+  --s-pick: #f0f1f3;
+  --s-line: #e4e7eb;
+  --s-ink: #1d1f23;
+  --s-ink2: #535a64;
+  --s-mute: #646b75;
+  /* Changed and not saved yet. */
+  --s-accent: #b45309;
+  --s-act: #1f2125;
+  --s-bad: #b42318;
+  /* Bars that aren't the one to look at. */
+  --s-bar: #8b97a9;
+  /* The plan of a floor, on white paper. */
+  --fp-wall: #475063;
+  --fp-glass: #4f8fc4;
+  --fp-slab: #ffffff;
+  --fp-core: #f3f4f6;
+  --fp-lobby: #e9ebef;
+  --fp-balcony: #eef2f6;
+  --fp-rail: #9aa5b4;
+  --fp-ink: #3d4654;
+  --fp-edge: #6b727c;
+  --fp-entry: #b7791f;
+  --fp-entry-ink: #ffffff;
+  --fp-open: #c9efdd;
+  --fp-hold: #fde3b8;
+  --fp-sold: #dfe3e9;
+  --fp-shadow: 0.1;
+  --fp-light: 0;
+  --fp-lit: #1d1f23;
+  --fp-lit-by: 0.07;
+  --fp-pick: #1f2125;
+  background: var(--s-bg);
+  color: var(--s-ink);
+  color-scheme: light;
+  font-family: var(--font-sans);
+  /* The page keeps its width whether it scrolls or not. */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #cdd2d9 transparent;
+}
+.desk ::selection {
+  background: #d9e4f5;
+}
+.desk :focus-visible {
+  outline: 2px solid var(--s-ink);
+  outline-offset: 2px;
+}
+/* A field shows it by its own border. */
+.desk :is(input:not([type='checkbox']), select.desk-select, textarea):focus-visible {
+  outline: none;
+}
+.desk-card {
+  background: #fff;
+  border: 1px solid var(--s-line);
+}
+.desk-side {
+  background: #fff;
+  border-color: var(--s-line);
+}
+/* What lies over the page: the save bar, notes, questions. */
+.desk-pop {
+  background: #fff;
+  border: 1px solid var(--s-line);
+  color: var(--s-ink);
+  box-shadow:
+    0 16px 40px -12px rgb(16 24 40 / 0.2),
+    0 2px 6px rgb(16 24 40 / 0.06);
+}
+.desk-dialog::backdrop {
+  background: rgb(16 24 40 / 0.36);
+}
+.desk-dialog[open] {
+  animation: desk-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes desk-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.desk table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+/* The head stays while the rows pass under it. */
+.desk thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f5f6f8;
+  color: var(--s-ink2);
+  font-weight: 600;
+}
+.desk thead th:first-child {
+  border-radius: 10px 0 0 10px;
+}
+.desk thead th:last-child {
+  border-radius: 0 10px 10px 0;
+}
+.desk tbody td {
+  border-bottom: 1px solid #edeff2;
+}
+.desk tbody tr:last-child td {
+  border-bottom: 0;
+}
+.desk-select {
+  appearance: none;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23535a64' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 7.200 9 11.200 13 7.200'/%3E%3C/svg%3E") right 10px center / 16px no-repeat;
+}
+@media (prefers-reduced-motion: reduce) {
+  .desk-dialog[open] {
+    animation: none;
+  }
+}

@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Sign } from '../../components/PageBar';
-import { useProject } from '../../data/useProject';
+import { useProject, useSite } from '../../data/useProject';
 
 function Part({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
   return (
@@ -15,6 +15,7 @@ function Part({ id, title, children }: { id?: string; title: string; children: R
 /** Disclaimer, RERA registration and the privacy notice, in plain words. */
 export function LegalPage() {
   const project = useProject();
+  const saves = useSite((s) => s.source !== 'none');
   const { hash } = useLocation();
   const dev = project.branding.wordmark;
   useEffect(() => {
@@ -33,7 +34,7 @@ export function LegalPage() {
           {project.demo && (
             <section className="text-[16px] leading-7 text-white/80">
               <strong className="font-semibold text-white">This is a demonstration.</strong> {project.name}, its homes, prices, availability and RERA number are sample data
-              made up to show how this site works. Nothing here is an offer for sale, and nothing you enter is sent or saved.
+              made up to show how this site works. Nothing here is an offer for sale. {saves ? 'What you enter on the Book a visit form is saved, as the privacy notice below explains.' : 'Nothing you enter is sent or saved.'}
             </section>
           )}
 
@@ -82,8 +83,8 @@ export function LegalPage() {
             </p>
             <ul>
               <li>
-                <span className="text-white">What we ask for:</span> your name, phone number and the day you&rsquo;d like to visit, and the home you were looking at, if
-                any. Nothing else.
+                <span className="text-white">What we ask for:</span> your name, phone number and the day you&rsquo;d like to visit. With them we keep the page and the
+                home you were looking at, if any, and what you agreed to and when. Nothing else.
               </li>
               <li>
                 <span className="text-white">Why:</span> only to call or message you to arrange your visit and to tell you about {project.name}. We use them only with your
@@ -110,7 +111,8 @@ export function LegalPage() {
                 . If we don&rsquo;t resolve a complaint, you can approach the Data Protection Board of India.
               </li>
               <li>
-                <span className="text-white">Cookies:</span> this site sets no cookies and uses no advertising or tracking tools.
+                <span className="text-white">Cookies:</span> this site sets no cookies for visitors and uses no advertising or tracking tools. Your browser keeps a copy of the
+                homes and prices, so that pages open quickly; it says nothing about you.
               </li>
             </ul>
           </Part>

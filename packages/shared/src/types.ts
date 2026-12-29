@@ -73,8 +73,12 @@ export interface Unit {
   slotCode: string;
   unitTypeId: string;
   status: UnitStatus;
-  /** Price in INR. */
-  price: number;
+  /** Price in INR; null for a sold home, whose price the site never gets. */
+  price: number | null;
+  /** Sq ft, where this home differs from its type. */
+  carpetArea?: number;
+  /** Room sizes in inches, where they differ from its type. */
+  rooms?: Record<string, [number, number]>;
 }
 
 /**

@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { formatINR, type Project, type Unit } from '@re/shared';
-import { useProject } from '../data/useProject';
+import { consentText, formatINR, typeOf, type Project, type Unit } from '@re/shared';
+import { useProject, useSite } from '../data/useProject';
 import { useVisit } from '../store/visit';
 import { ACT, QUIET } from './controls';
 import { IconButton } from './PageBar';
@@ -89,23 +89,42 @@ export function VisitSheet() {
 
 function VisitForm({ project, unit, onClose }: { project: Project; unit?: Unit; onClose: () => void }) {
   const [sent, setSent] = useState<{ name: string; phone: string; day: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  // A copy of the site without its server can only show how the form works.
+  const showOnly = useSite((s) => s.source === 'none');
   // Tomorrow on the visitor's own calendar (toISOString would give the UTC date, a day early before 5:30 am in India).
   const t = new Date();
   t.setDate(t.getDate() + 1);
   const tomorrow = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-  const type = unit && project.unitTypes.find((t) => t.id === unit.unitTypeId);
+  const type = unit && typeOf(project, unit);
   const tower = unit && project.towers.find((t) => t.id === unit.towerId);
   const wa = project.contact.whatsapp.replace(/\D/g, '');
 
-  const submit = (e: FormEvent<HTMLFormElement>) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (busy) return;
     const f = new FormData(e.currentTarget);
-    // Leads are saved once the backend exists; the demo only confirms.
-    setSent({
-      name: String(f.get('name')).trim(),
-      phone: String(f.get('phone')).trim(),
-      day: String(f.get('day')),
-    });
+    const v = { name: String(f.get('name')).trim(), phone: String(f.get('phone')).trim(), day: String(f.get('day')) };
+    if (showOnly) return setSent(v);
+    setBusy(true);
+    setProblem('');
+    try {
+      const r = await fetch('/api/public/enquiries', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...v, consent: f.get('consent') === 'on', website: f.get('website'), unitId: unit?.id, page: window.location.pathname }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const says = r.headers.get('content-type')?.includes('json') ? ((await r.json()) as { ok?: boolean; error?: string }) : {};
+      // Only say thank you once it has really been kept.
+      if (r.ok && says.ok) return setSent(v);
+      setProblem(r.status < 500 && says.error ? says.error : 'We couldn’t send this just now. Please try again, or call or WhatsApp us below');
+    } catch {
+      setProblem('We couldn’t send this just now. Please try again, or call or WhatsApp us below');
+    } finally {
+      setBusy(false);
+    }
   };
   const when = (s: NonNullable<typeof sent>) => {
     const d = new Date(`${s.day}T12:00:00`);
@@ -138,8 +157,10 @@ function VisitForm({ project, unit, onClose }: { project: Project; unit?: Unit; 
       {sent ? (
         <>
           <p className="mt-5 text-[16px] leading-7">
-            Thanks, {sent.name.split(' ')[0]}. Our team will call you on {sent.phone} to confirm your visit to {unit ? `home ${unit.id} at ` : ''}
-            {project.name} on {when(sent)}.
+            Thanks, {sent.name.split(' ')[0]}.{' '}
+            {showOnly
+              ? 'On the real site our team would now call you to confirm the visit. This is a demo, so nothing was sent and nobody will call.'
+              : `Our team will call you on ${sent.phone} to confirm your visit to ${unit ? `home ${unit.id} at ` : ''}${project.name} on ${when(sent)}.`}
           </p>
           <button type="button" onClick={onClose} className={`${ACT} mt-6 h-12 w-full`}>
             Done
@@ -163,15 +184,21 @@ function VisitForm({ project, unit, onClose }: { project: Project; unit?: Unit; 
           <label className="flex cursor-pointer items-start gap-3 text-[14px] leading-5 text-(--s-ink2)">
             <input name="consent" type="checkbox" required className="mt-0.5 size-4 shrink-0 accent-[#e3b873] [color-scheme:dark]" />
             <span>
-              I agree that {project.branding.wordmark} may call, text or WhatsApp me about my visit and {project.name}, even if my number is on the DND register. I have read
-              the{' '}
+              {consentText({ name: project.name, wordmark: project.branding.wordmark }).replace(/privacy notice$/, '')}
               <Link to="/legal#privacy" onClick={onClose} className={link}>
                 privacy notice
               </Link>
             </span>
           </label>
-          <button type="submit" className={`${ACT} h-12 w-full`}>
-            Request a call back
+          {/* For programs that fill in every field they find: out of sight, and out of the way of the keyboard. */}
+          <input name="website" type="text" tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute left-[-9999px] h-px w-px opacity-0" />
+          {problem && (
+            <p role="alert" className="text-[14px] leading-5 text-[#ffb4a5]">
+              {problem}
+            </p>
+          )}
+          <button type="submit" disabled={busy} className={`${ACT} h-12 w-full disabled:opacity-60`}>
+            {busy ? 'Sending' : 'Request a call back'}
           </button>
         </form>
       )}
@@ -185,7 +212,7 @@ function VisitForm({ project, unit, onClose }: { project: Project; unit?: Unit; 
         </a>
       </div>
       <p className="mt-5 text-[13px] leading-5 text-(--s-mute)">
-        {project.demo ? 'This is a demo: nothing you enter here is sent or saved. ' : ''}You can withdraw your consent at any time, as the{' '}
+        {showOnly ? 'This is a demo: nothing you enter here is sent or saved. ' : ''}You can withdraw your consent at any time, as the{' '}
         <Link to="/legal#privacy" onClick={onClose} className={link}>
           privacy notice
         </Link>{' '}

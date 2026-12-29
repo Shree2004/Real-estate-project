@@ -61,7 +61,7 @@ export function HomePanel({
             {type.beds} beds, {type.baths} baths
           </p>
           <p className="text-right">
-            {!sold && <>{rupees.format(Math.round(unit.price / type.carpetArea))} per sq ft</>}
+            {unit.price !== null && <>{rupees.format(Math.round(unit.price / type.carpetArea))} per sq ft</>}
             {!sold && <br />}
             <span className={sold ? '' : STATUS_INK[unit.status]}>{sold ? `Facing ${info.facing.toLowerCase()}` : STATUS_LABEL[unit.status]}</span>
           </p>

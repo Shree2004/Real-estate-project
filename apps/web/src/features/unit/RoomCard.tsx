@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { area, bounds, contains, edgesOf, feetInches, roomSize, type Item, type ItemKind, type LayoutRoom, type Pt, type UnitLayout } from '@re/shared';
+import { bounds, contains, edgesOf, feetInches, roomArea, roomFeet, roomSize, type Item, type ItemKind, type LayoutRoom, type Pt, type UnitLayout } from '@re/shared';
 import { IconButton, Sign } from '../../components/PageBar';
 import { spacesOf } from './walk';
 
@@ -15,6 +15,7 @@ const DRAW = { w: 176, h: 132, left: 34, top: 20 };
 /** The room you stand in as an architect draws it: walls, windows, doorways, furniture and its two sizes. */
 function RoomPlan({ layout, room }: { layout: UnitLayout; room: LayoutRoom }) {
   const b = bounds(room.outline);
+  const [wide, deep] = roomFeet(room);
   const k = Math.min((DRAW.w - DRAW.left - 3) / b.w, (DRAW.h - DRAW.top - 3) / b.h);
   const at = ([x, y]: Pt): Pt => [DRAW.left + (x - b.x) * k, DRAW.top + (y - b.y) * k];
   const line = (pts: Pt[]) => pts.map(at).map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
@@ -56,10 +57,10 @@ function RoomPlan({ layout, room }: { layout: UnitLayout; room: LayoutRoom }) {
       <motion.g variants={{ off: { opacity: 0 }, on: { opacity: 1 } }} transition={{ duration: 0.4, delay: 0.5 }} stroke="var(--s-mute)" strokeWidth={0.9} className="text-[11px] tabular-nums">
         <path d={`M${x0} 13H${x1}M${x0} 10.500v5M${x1} 10.500v5M25 ${y0}V${y1}M22.500 ${y0}h5M22.500 ${y1}h5`} fill="none" />
         <text x={(x0 + x1) / 2} y={8.5} textAnchor="middle" fill="var(--s-ink)" stroke="none">
-          {feetInches(b.w)}
+          {feetInches(wide)}
         </text>
         <text transform={`translate(18 ${(y0 + y1) / 2}) rotate(-90)`} textAnchor="middle" fill="var(--s-ink)" stroke="none">
-          {feetInches(b.h)}
+          {feetInches(deep)}
         </text>
       </motion.g>
     </motion.svg>
@@ -142,7 +143,7 @@ export function RoomCard({ layout, room: index, home, back, onBack, onPick, phon
         <div className="mt-3 flex items-center justify-between gap-4">
           <RoomPlan layout={layout} room={room} />
           <motion.div key={room.name} className="min-w-0 flex-1 text-right" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4, delay: 0.3 }}>
-            <p className="font-display text-[32px] leading-8 text-(--s-accent) tabular-nums">{Math.round(area(room.outline))}</p>
+            <p className="font-display text-[32px] leading-8 text-(--s-accent) tabular-nums">{Math.round(roomArea(room))}</p>
             <p className="mt-0.5 text-[13px] leading-4 text-(--s-ink2)">sq ft</p>
             <p className="mt-4 text-[15px] leading-5 font-medium tabular-nums">{feetInches(layout.walls.height)}</p>
             <p className="text-[13px] leading-4 text-(--s-ink2)">ceiling</p>

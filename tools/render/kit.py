@@ -1,5 +1,5 @@
 """
-Building blocks for the stand-alone scenes (amenities.py, handle.py): materials, boxes and turned
+Building blocks for the stand-alone scenes (amenities.py): materials, boxes and turned
 shapes given in metres, planting, and Poly Haven models. Every mesh is made in place, so textures
 follow the world's own metres and need no unwrapping.
 """

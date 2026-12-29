@@ -6,18 +6,24 @@ Interactive sales experience for builders and brokers: photoreal tower → floor
 
 ```
 apps/web         React + Vite (buyer site + /admin); react-three-fiber for the unit dollhouse
-apps/api         Node + Fastify + Prisma on Neon (Step 6)
-packages/shared  Shared types, selectors and mock project data
+apps/api         Node + Fastify + Postgres: the homes, the enquiries and the logins
+packages/shared  Shared types, selectors, roles and the sample project
 ```
 
 ## Run
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # the site on http://localhost:5173 and its API
+npm test           # the API's tests
+npm run typecheck
 ```
 
-- `/admin` holds the admin panel (placeholder until Step 7).
+## Admin panel
+
+At `/admin`: homes, prices, statuses, home types, enquiries, settings, people and a list of every change. The first visit makes the Owner's login. How to use it, who may do what and how to put it online: [docs/admin-panel-plan.md](docs/admin-panel-plan.md). The server: [apps/api/README.md](apps/api/README.md).
+
+The site asks the API for the project (`data/useProject.ts`). Without an API, as on Vercel today, it shows the sample project and its form says it is a demo; if the API is there but doesn't answer, it shows the last copy it had.
 
 ## Tower hero (front page)
 
@@ -45,10 +51,6 @@ Both towers are modelled in 3D from the developer's render (an artist's impressi
 - **Turning:** the arrow swings the camera round a little until Tower B is in the middle. There the arrow points back, and the same move runs in reverse to Tower A.
 - **Fly-in:** clicking a floor (or "See the floor plan") flies the camera in to that floor, turning to face it, then goes to `/floor/:n`. "Back" plays it in reverse.
 
-## The opening
-
-A fresh visit or a refresh of the front page starts at a white door with a brass handle and a tag hanging from it (`features/tower/opening/`). What the tag shows is the page itself, cut to the tag's outline (`tag.ts`), so when the handle is pressed the view goes straight through it and the page is simply there. It covers the loading; a click or a key hurries it. Coming back from a floor doesn't play it. The words are in `Opening.tsx`. The handle is rendered in Blender (`tools/render/handle.py`).
-
 ## The panels: Residences, Location, Amenities
 
 In `components/panels/`:
@@ -61,7 +63,6 @@ The pictures come from Blender and the walkthrough:
 
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup --python tools/render/amenities.py -- clubhouse
-& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup --python tools/render/handle.py
 python -P tools/render/publish_extras.py
 ```
 
@@ -121,11 +122,13 @@ Re-run steps 2–5 after changing a plan, the furniture or `build.ts` (step 3 on
 
 ## Look
 
-Every panel is dark glass: `.sheet` in `apps/web/src/index.css` holds its colours (`--s-…`), `.sheet-still` is the same without the live blur, for use over a picture that moves all the time. `components/controls.ts` has the two buttons, `components/PageBar.tsx` the bar, signs and switch that the pages share, and `components/Backdrop.tsx` the front page's sky, dim and out of focus, behind the plan and the 3D home.
+The admin panel is plain white and has its own colours, type (DM Sans) and tables in `src/admin/admin.css`, loaded with it only; the plan of a floor takes its light colours from there too (`--fp-…`).
+
+Every panel of the site is dark glass: `.sheet` in `apps/web/src/index.css` holds its colours (`--s-…`), `.sheet-still` is the same without the live blur, for use over a picture that moves all the time. `components/controls.ts` has the two buttons, `components/PageBar.tsx` the bar, signs and switch that the pages share, and `components/Backdrop.tsx` the front page's sky, dim and out of focus, behind the plan and the 3D home.
 
 ## Type
 
-Newsreader for headings, Albert Sans for everything else (`@fontsource-variable/newsreader`, `@fontsource-variable/albert-sans`).
+Newsreader for headings, Albert Sans for everything else, DM Sans in the admin panel (`@fontsource-variable/newsreader`, `@fontsource-variable/albert-sans`, `@fontsource-variable/dm-sans`).
 
 ## Design tools
 
@@ -142,4 +145,6 @@ Newsreader for headings, Albert Sans for everything else (`@fontsource-variable/
 | 3 | 3D unit dollhouse + specs | done |
 | 4 | Walkthrough | done |
 | 5 | Book a visit, mobile, performance, legal notices | done |
-| 6–8 | API, admin, deploy | planned: `docs/admin-panel-plan.md` |
+| 6 | API and database, on this computer | done |
+| 7 | Admin panel | done |
+| 8 | Online: database server, API host, real data | to do: `docs/admin-panel-plan.md` |

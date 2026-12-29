@@ -9,18 +9,21 @@ import { pathOf, SCALE, type FloorDrawing, type PlanOpening, type PlanUnit, type
  * a glance. Drawn once per floor; the hover layer sits on top.
  */
 
-const WALL = '#e9e6df';
-const GLASS = '#a9c8e6';
-const SLAB = '#161b27';
-const CORE = '#1c2230';
-const LOBBY = '#262e3f';
-const BALCONY = '#33405a';
-const RAIL = '#94a3bd';
-const INK = 'rgba(236,234,228,.78)';
-const ENTRY = '#e3b873';
+// (The admin panel shows the same plan on white, and sets these there.)
+const WALL = 'var(--fp-wall, #e9e6df)';
+const GLASS = 'var(--fp-glass, #a9c8e6)';
+const SLAB = 'var(--fp-slab, #161b27)';
+const CORE = 'var(--fp-core, #1c2230)';
+const LOBBY = 'var(--fp-lobby, #262e3f)';
+const BALCONY = 'var(--fp-balcony, #33405a)';
+const RAIL = 'var(--fp-rail, #94a3bd)';
+const INK = 'var(--fp-ink, rgba(236,234,228,.78))';
+const EDGE = 'var(--fp-edge, rgba(240,238,232,.75))';
+const COMPASS = 'var(--fp-edge, #e2e8f4)';
+const ENTRY = 'var(--fp-entry, #e3b873)';
 
 /** Each home's colour by status: green is open, amber held, slate sold. */
-export const FILL: Record<UnitStatus, string> = { available: '#2a7566', hold: '#8a6733', sold: '#3a455d' };
+export const FILL: Record<UnitStatus, string> = { available: 'var(--fp-open, #2a7566)', hold: 'var(--fp-hold, #8a6733)', sold: 'var(--fp-sold, #3a455d)' };
 
 const T_ROOM = 2.6;
 const T_UNIT = 4.4;
@@ -69,7 +72,7 @@ function Openings({ u, fill }: { u: PlanUnit; fill: string }) {
               <R box={span(o, T_UNIT + 1.2)} fill={ENTRY} />
               <g transform={`translate(${tx} ${ty})`}>
                 <rect x={-18} y={-7.5} width={36} height={15} rx={4} fill={ENTRY} />
-                <text y={3.7} textAnchor="middle" fontSize={11} fontWeight={600} fill="#10141d">
+                <text y={3.7} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--fp-entry-ink, #10141d)">
                   Entry
                 </text>
               </g>
@@ -193,7 +196,7 @@ export const PlanArt = memo(function PlanArt({
   const slab = pathOf(drawing.slab);
   const edge = (side: Side) => {
     const t = edges[side];
-    const c = { fontSize: Math.min(13 / k, 32), fontWeight: 500, fill: 'rgba(240,238,232,.75)', textAnchor: 'middle' as const };
+    const c = { fontSize: Math.min(13 / k, 32), fontWeight: 500, fill: EDGE, textAnchor: 'middle' as const };
     if (side === 'top') return <text {...c} x={W / 2} y={P.y - 20}>{t}</text>;
     if (side === 'bottom') return <text {...c} x={W / 2} y={P.y + P.h + 66}>{t}</text>;
     const x = side === 'left' ? P.x - 44 : P.x + P.w + 52;
@@ -221,16 +224,16 @@ export const PlanArt = memo(function PlanArt({
       ))}
       {k > 0.5 && (
         <g transform={`translate(${W - 30} 40)`} opacity={0.6}>
-          <circle r={18} fill="none" stroke="#e2e8f4" strokeWidth={1} />
-          <path d="M 0 -14 L 5.5 5 L 0 1.5 L -5.5 5 Z" fill="#e2e8f4" />
-          <text y={-23} textAnchor="middle" fontSize={10} fontWeight={700} fill="#e2e8f4">
+          <circle r={18} fill="none" stroke={COMPASS} strokeWidth={1} />
+          <path d="M 0 -14 L 5.5 5 L 0 1.5 L -5.5 5 Z" fill={COMPASS} />
+          <text y={-23} textAnchor="middle" fontSize={10} fontWeight={700} fill={COMPASS}>
             N
           </text>
         </g>
       )}
 
       {/* The slab, lifted off the ground by a soft shadow. */}
-      <path d={slab} transform="translate(10 24)" fill="#000" opacity={0.5} filter="url(#fp-slab-shadow)" />
+      <path d={slab} transform="translate(10 24)" fill="#000" style={{ opacity: 'var(--fp-shadow, 0.5)' }} filter="url(#fp-slab-shadow)" />
       <path d={slab} fill={SLAB} />
 
       {/* Balconies outside, then each home in its colour. */}
@@ -274,7 +277,7 @@ export const PlanArt = memo(function PlanArt({
         <Openings key={u.code} u={u} fill={fillOf(u)} />
       ))}
 
-      <path d={slab} fill="url(#fp-light)" pointerEvents="none" />
+      <path d={slab} fill="url(#fp-light)" style={{ opacity: 'var(--fp-light, 1)' }} pointerEvents="none" />
 
       {/* Room names, where they fit; the home's own name takes its living room. */}
       {k > 0 &&
@@ -304,7 +307,7 @@ export const PlanArt = memo(function PlanArt({
   );
 });
 
-const BRASS = '#e3b873';
+const BRASS = 'var(--fp-pick, #e3b873)';
 
 /** Hover layer: hit areas, the picked home lit up, and dimming of homes the filters hide. */
 export function PlanOverlay({
@@ -345,12 +348,12 @@ export function PlanOverlay({
             {extent.map((x, i) => (
               <g key={i}>
                 <path d={pathOf(x)} fill="#070d1c" style={{ opacity: off ? 0.62 : 0, transition: 'opacity .3s ease' }} />
-                <path d={pathOf(x)} fill="#e4ecf7" style={{ opacity: on ? 0.2 : 0, transition: 'opacity .25s ease' }} />
+                <path d={pathOf(x)} fill="var(--fp-lit, #e4ecf7)" style={{ opacity: on ? 'var(--fp-lit-by, 0.2)' : 0, transition: 'opacity .25s ease' }} />
               </g>
             ))}
             <path d={home} fill="transparent" />
             <g style={{ opacity: on ? 1 : 0, transition: 'opacity .25s ease' }} pointerEvents="none">
-              <path d={home} fill="none" stroke={BRASS} strokeWidth={10} strokeLinejoin="round" opacity={0.4} filter="url(#fp-glow)" />
+              <path d={home} fill="none" stroke={BRASS} strokeWidth={10} strokeLinejoin="round" style={{ opacity: 'calc(var(--fp-light, 1) * 0.4)' }} filter="url(#fp-glow)" />
               <path d={home} fill="none" stroke={BRASS} strokeWidth={2.5} strokeLinejoin="round" />
             </g>
           </g>

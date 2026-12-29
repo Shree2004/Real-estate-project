@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { mirrorLayout, type Side } from '@re/shared';
+import { mirrorLayout, typeOf, type Side } from '@re/shared';
 import { useProject } from '../../data/useProject';
 
 export function useMedia(query: string) {
@@ -25,7 +25,7 @@ export function useHome() {
   const tower = unit && project.towers.find((t) => t.id === unit.towerId);
   const plate = unit && tower && project.floorPlates.find((p) => p.id === tower.floors[unit.floorNumber - 1]?.floorPlateId);
   const slot = plate?.slots.find((s) => s.code === unit?.slotCode);
-  const type = unit && project.unitTypes.find((t) => t.id === unit.unitTypeId);
+  const type = unit && typeOf(project, unit);
   const layout = useMemo(
     () => (type?.layout ? mirrorLayout(type.layout, !!slot?.place?.mirrorX, !!slot?.place?.mirrorY) : null),
     [type, slot],

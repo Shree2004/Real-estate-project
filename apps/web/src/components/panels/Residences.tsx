@@ -21,7 +21,7 @@ export function Residences({ project, onClose }: { project: Project; onClose: ()
         .filter((t) => t.layout)
         .map((type) => {
           const all = project.units.filter((u) => u.unitTypeId === type.id);
-          const open = all.filter((u) => u.status === 'available').sort((a, b) => a.price - b.price);
+          const open = all.filter((u) => u.status === 'available').sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
           const slugs = roomSlugs(type.layout!);
           const start = Math.max(0, slugs.indexOf('living'));
           return { type, layout: type.layout!, slugs, start, total: all.length, open };

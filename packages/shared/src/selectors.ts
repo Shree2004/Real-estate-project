@@ -1,4 +1,19 @@
+import { withSizes } from './admin';
 import type { Project, Unit, UnitType } from './types';
+
+const own = new WeakMap<Unit, { type: UnitType; mine: UnitType }>();
+
+/** A home's type, with the areas and room sizes of the home itself where they differ. */
+export function typeOf(project: Project, unit: Unit): UnitType {
+  const type = project.unitTypes.find((t) => t.id === unit.unitTypeId)!;
+  if (unit.carpetArea === undefined && !unit.rooms) return type;
+  // The same object each time, so what is drawn from it isn't drawn again.
+  const kept = own.get(unit);
+  if (kept?.type === type) return kept.mine;
+  const mine = { ...type, carpetArea: unit.carpetArea ?? type.carpetArea, layout: withSizes(type.layout, unit.rooms) };
+  own.set(unit, { type, mine });
+  return mine;
+}
 
 export interface FloorSummary {
   floorNumber: number;
@@ -10,11 +25,10 @@ export interface FloorSummary {
 }
 
 export function floorSummary(project: Project, towerId: string, floorNumber: number): FloorSummary {
-  const typeById = new Map(project.unitTypes.map((t) => [t.id, t]));
   const units = project.units
     .filter((u) => u.towerId === towerId && u.floorNumber === floorNumber)
     .sort((a, b) => a.slotCode.localeCompare(b.slotCode))
-    .map((u) => ({ ...u, type: typeById.get(u.unitTypeId)! }));
+    .map((u) => ({ ...u, type: typeOf(project, u) }));
   const open = units.filter((u) => u.status === 'available');
   return {
     floorNumber,
@@ -23,7 +37,7 @@ export function floorSummary(project: Project, towerId: string, floorNumber: num
     units,
     // "From X sq ft" should describe homes you can still buy, when there are any.
     minArea: Math.min(...(open.length ? open : units).map((u) => u.type.carpetArea)),
-    minPrice: open.length ? Math.min(...open.map((u) => u.price)) : null,
+    minPrice: open.length ? Math.min(...open.map((u) => u.price ?? Infinity)) : null,
   };
 }
 
@@ -51,7 +65,8 @@ export function facingShort(facing: string): string {
 }
 
 /** ₹1,23,45,678 → "₹1.23 Cr"; below a crore → "₹85.4 L". */
-export function formatINR(value: number): string {
+export function formatINR(value: number | null): string {
+  if (value === null) return 'Sold';
   if (value >= 1e7) return `₹${(value / 1e7).toFixed(2)} Cr`;
   return `₹${(value / 1e5).toFixed(1)} L`;
 }
