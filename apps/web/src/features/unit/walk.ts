@@ -297,6 +297,17 @@ export function doorViews(layout: UnitLayout): DoorView[] {
       // sight, clear of the walls. Not at its edge, where arriving feels like leaving again.
       const doors = layout.openings.filter((o) => (o.kind === 'door' || o.kind === 'open') && sidesOf(layout, o).includes(ri));
       const sees = (q: Pt, o: Opening) => !walls.some(([c, d]) => segDist(mid(o), c, d) > 0.05 && crosses(q, mid(o), c, d));
+      // (Its open sides aren't walls: standing near one of those crowds nothing.)
+      const sides = walls.flatMap(([a, b]) => {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const along = (q: Pt) => ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / len;
+        const gaps = doors.filter((o) => o.kind === 'open' && segDist(o.a, a, b) < 0.05 && segDist(o.b, a, b) < 0.05).map((o) => [along(o.a), along(o.b)].sort((p, q) => p - q));
+        let left = [[0, len]];
+        for (const [g0, g1] of gaps) left = left.flatMap(([p, q]) => [[p, Math.min(q, g0)], [Math.max(p, g1), q]]).filter(([p, q]) => q - p > 0.05);
+        const pt = (t: number): Pt => [a[0] + ((b[0] - a[0]) * t) / len, a[1] + ((b[1] - a[1]) * t) / len];
+        return left.map(([p, q]) => [pt(p), pt(q)] as [Pt, Pt]);
+      });
+      const roomy = (q: Pt) => Math.min(...sides.map(([a, b]) => segDist(q, a, b))) - 0.8;
       best = -Infinity;
       for (let x = B.x + 1; x < B.x + B.w; x += 0.5)
         for (let y = B.y + 1; y < B.y + B.h; y += 0.5) {
@@ -305,7 +316,7 @@ export function doorViews(layout: UnitLayout): DoorView[] {
           if (c < 0.6) continue;
           let open = 0;
           for (let i = 0; i < 32; i++) open += 1 - Math.exp(-reach(q, (i / 32) * 2 * Math.PI) / 5);
-          const score = doors.filter((o) => sees(q, o)).length + (open / 32) * 6 + Math.min(c, 1.6);
+          const score = doors.filter((o) => sees(q, o)).length + (open / 32) * 6 + Math.min(c, 1.6) + Math.min(roomy(q), 1) * 2;
           if (score > best) {
             best = score;
             at = q;

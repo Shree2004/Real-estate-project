@@ -793,7 +793,12 @@ function Panorama(props: PanoramaProps) {
             </div>
           ))}
         {aside.length > 0 && (
-          <div className="absolute top-1/2 left-4 flex -translate-y-1/2 flex-col items-start gap-2">
+          // On a phone, halfway up; on a laptop, below the room's card (or beside it, where there's no height left).
+          <div
+            className={`absolute left-4 flex flex-col items-start gap-2 ${
+              props.compact ? 'top-1/2 -translate-y-1/2' : 'top-[max(396px,calc(50%-44px))] [@media(max-height:579px)]:top-1/2 [@media(max-height:579px)]:left-[368px] [@media(max-height:579px)]:-translate-y-1/2'
+            }`}
+          >
             {aside.map((e) => {
               const back = e.to === shot?.from;
               return (

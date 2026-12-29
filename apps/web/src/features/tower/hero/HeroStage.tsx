@@ -30,7 +30,7 @@ export interface HeroHandle {
    * back retraces the way you came). onSwap() runs when the move ends; make that view
    * the active one there.
    */
-  turn: (toView: number, onSwap: () => void) => void;
+  turn: (toView: number, onSwap: () => void) => boolean;
 }
 
 interface Props {
@@ -310,10 +310,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   const turn = useCallback(
     (to: number, onSwap: () => void) => {
       const a = anim.current;
-      if (a.flight || a.turn || !ready || to === viewIndex) return;
+      if (a.flight || a.turn || !ready || to === viewIndex) return false;
       onHover(null);
       setTurning(true);
       a.turn = { t: 0, dur: TURN_S * (reduced ? 0.5 : 1), from: viewIndex, to, onSwap };
+      return true;
     },
     [ready, onHover, reduced, viewIndex],
   );

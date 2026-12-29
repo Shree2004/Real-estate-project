@@ -41,7 +41,7 @@ const unitTypes = [
 
 // Every floor is the typical floor: 01 and 03 (3 BHK) either side of the core, 02 (2 BHK) below the lift lobby.
 const typicalSlots: FloorSlot[] = [
-  { code: '01', wing: 0, unitTypeId: 'ut-3bhk', side: 'Ridge side', facing: 'West', place: { x: 0, y: 0 } },
+  { code: '01', wing: 0, unitTypeId: 'ut-3bhk', side: 'Bay side', facing: 'West', place: { x: 0, y: 0 } },
   { code: '02', wing: 0, unitTypeId: 'ut-2bhk', side: 'Garden side', facing: 'South', place: { x: SLOT_02[0], y: SLOT_02[1] } },
   { code: '03', wing: 0, unitTypeId: 'ut-3bhk', side: 'City side', facing: 'East', place: { x: LAYOUT_3BHK.size[0] + 30, y: 0, mirrorX: true } },
 ];

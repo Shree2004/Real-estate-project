@@ -112,7 +112,7 @@ function Roll({ value, className }: { value: number; className: string }) {
   );
 }
 
-const BIG = 'mt-4 font-display text-[92px] leading-[0.86] tracking-[-0.025em] text-(--s-accent) tabular-nums short:text-[82px] tiny:mt-2 tiny:text-[64px]';
+const BIG = 'mt-4 font-display text-[92px] leading-[0.86] tracking-[-0.025em] text-(--s-accent) tabular-nums short:text-[82px] tiny:mt-[clamp(8px,calc(10dvh-62px),16px)] tiny:text-[clamp(64px,calc(22dvh-77px),82px)]';
 
 /** The two figures people ask for first. */
 const Pair = ({ area, price }: { area: number; price: number | null }) => (
@@ -192,7 +192,7 @@ export function TowerSheet({ project, tower, view, onOpen, away }: { project: Pr
                     </div>
                   </div>
                   <Pair area={Math.min(...offer.types.map((t) => t.type.carpetArea))} price={offer.from} />
-                  <ul className="space-y-4 tiny:space-y-3">
+                  <ul className="space-y-4 tiny:space-y-[clamp(12px,calc(10dvh-57px),16px)]">
                     {offer.types.map((t) => (
                       <li key={t.type.id}>
                         <div className="flex items-baseline justify-between gap-3">

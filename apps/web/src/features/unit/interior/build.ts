@@ -418,7 +418,10 @@ function assemble(l: UnitLayout) {
     const [y0, y1] = holeOf(o, oi);
     const st = styles[side];
     if (o.kind === 'door') {
-      door(kit, len, true);
+      // Which end of the opening the frame starts from, so the leaf hangs at its hinged end.
+      const o0 = new THREE.Vector3(0, 0, 0).applyMatrix4(m);
+      const fromA = Math.hypot(o0.x - o.a[0], o0.z - o.a[1]) < 0.01;
+      door(kit, len, true, o.hinge ? (o.hinge === 'a') !== fromA : false);
       leafIn[oi] = side;
     }
     else if (o.kind === 'entry') door(kit, len, false);
@@ -483,10 +486,10 @@ function assemble(l: UnitLayout) {
 }
 
 /**
- * Which way a door stands open: into the room that isn't a passage, and out of the toilets
- * (a leaf open inside a 5 ft toilet would fill the view from it).
+ * Which way a door opens: into the smaller, more private room, never out into a passage or
+ * into someone's way in the bedroom (toilets, then the utility, then bedrooms and kitchens).
  */
-const doorPref = (s: Style) => (s === 'bath' || s === 'masterBath' ? -1 : s === 'hall' || s === 'foyer' || s === 'dining' || s === 'living' ? 0 : 2);
+const doorPref = (s: Style) => (s === 'bath' || s === 'masterBath' ? 3 : s === 'utility' ? 2 : s === 'hall' || s === 'foyer' || s === 'dining' || s === 'living' ? 0 : 1);
 
 /** The plan edge an item's back is against. */
 function backEdge(it: Item): [Pt, Pt] {
@@ -544,20 +547,21 @@ function wallAt(l: UnitLayout, room: LayoutRoom | undefined, it: Item, holeOf: (
 // ---------------------------------------------------------------- openings
 
 /** Walnut casing; an inside door stands open against the wall, the front door is shut. */
-function door(k: Kit, len: number, open: boolean) {
+function door(k: Kit, len: number, open: boolean, far = false) {
   const t = 0.62;
   k.box('walnut', 0.13, 0, 0, 0.26, DOOR_H + 0.25, t);
   k.box('walnut', len - 0.13, 0, 0, 0.26, DOOR_H + 0.25, t);
   k.box('walnut', len / 2, DOOR_H, 0, len, 0.25, t);
   const w = len - 0.52;
   if (open) {
-    // Swung 90° into the room, hinged at the near jamb. A part of its own, so the offline
-    // renders can leave out the leaf of the door you're standing in.
+    // Swung 90° into the room, hinged at the near jamb or the far one. A part of its own, so
+    // the offline renders can leave out the leaf of the door you're standing in.
     const was = k.tag;
+    const x = far ? len - 0.36 : 0.36;
     k.tag = `${was}:leaf`;
-    k.box('walnut', 0.36, 0, 0.32 + w / 2, 0.15, DOOR_H - 0.05, w);
-    k.box('brass', 0.46, 3.3, 0.32 + w - 0.3, 0.05, 0.05, 0.42);
-    k.box('brass', 0.26, 3.3, 0.32 + w - 0.3, 0.05, 0.05, 0.42);
+    k.box('walnut', x, 0, 0.32 + w / 2, 0.15, DOOR_H - 0.05, w);
+    k.box('brass', x + 0.1, 3.3, 0.32 + w - 0.3, 0.05, 0.05, 0.42);
+    k.box('brass', x - 0.1, 3.3, 0.32 + w - 0.3, 0.05, 0.05, 0.42);
     k.tag = was;
   } else {
     // The main door: walnut, brass inlays and a long brass pull on the inside.
@@ -977,9 +981,27 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
     }
     case 'wc': {
       // White wall-hung WC with a concealed cistern plate and a health faucet.
-      k.ball('ceramic', 0, 1.3, back + 0.95, 0.62, 0.32, 0.82, 18);
-      k.box('ceramic', 0, 1.0, back + 0.25, 0.9, 0.6, 0.5);
-      k.box('ceramic', 0, 1.58, back + 0.9, 1.15, 0.06, 1.55);
+      // The pan narrows towards its foot; seat and lid are straight at the wall and round in front.
+      const pan = (y: number, thick: number, half: number, long: number) => {
+        const s = new THREE.Shape();
+        const flat = long - half * 1.15;
+        s.moveTo(-half, 0);
+        s.lineTo(-half, flat);
+        s.absellipse(0, flat, half, half * 1.15, Math.PI, 0, true);
+        s.lineTo(half, 0);
+        s.closePath();
+        const g = new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: true, bevelSize: 0.025, bevelThickness: 0.02, bevelSegments: 3, curveSegments: 28 });
+        // Drawn flat, then laid down: its length runs out from the wall.
+        g.rotateX(Math.PI / 2);
+        g.translate(0, y + thick, back + 0.06);
+        // (Every other piece is indexed, and they are merged together.)
+        g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
+        feetUV(g);
+        k.add('ceramic', g, true);
+      };
+      [0.36, 0.44, 0.5, 0.54, 0.56, 0.57].forEach((r, i) => pan(0.82 + i * 0.12, 0.11, r, 1.15 + i * 0.09));
+      pan(1.56, 0.05, 0.6, 1.66);
+      pan(1.63, 0.06, 0.58, 1.62);
       k.box('ceramic', 0, 3.15, back + 0.02, 0.8, 0.5, 0.04);
       k.box(st === 'masterBath' ? 'blackMetal' : 'brass', 0, 3.33, back + 0.05, 0.3, 0.14, 0.02);
       k.cyl(st === 'masterBath' ? 'blackMetal' : 'brass', W / 2 - 0.05, 2.1, back + 0.15, 0.04, 0.05, 0.4, 8);
@@ -1089,7 +1111,7 @@ function furnish(k: Kit, it: Item, W: number, D: number, z0: number, h: number, 
         k.disc('walnut', 0, z0 + h - W / 2, back + 0.04, W / 2, 0.08, 'z', 32);
         k.disc('mirror', 0, z0 + h - W / 2, back + 0.09, W / 2 - 0.12, 0.02, 'z', 32);
       }
-      if (st === 'master' || st === 'b2') {
+      if (st === 'master') {
         // A brass sconce beside it.
         k.disc('brass', W / 2 + 0.5, z0 + h * 0.7, back + 0.03, 0.1, 0.04, 'z', 12);
         k.cyl('linenShade', W / 2 + 0.5, z0 + h * 0.7, back + 0.32, 0.17, 0.22, 0.4, 16);

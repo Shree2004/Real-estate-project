@@ -62,11 +62,12 @@ export function TowerPage() {
   const nextTower = nextView === null ? null : (project.towers.find((t) => t.id === views[nextView].towerId) ?? null);
   const turnNext = useCallback(() => {
     if (!stage.current || turning || nextView === null) return;
-    setTurning(true);
-    stage.current.turn(nextView, () => {
+    const begun = stage.current.turn(nextView, () => {
       setParams({ view: String(nextView) }, { replace: true });
       setTurning(false);
     });
+    // (Refused while the camera is still coming back from a floor.)
+    if (begun) setTurning(true);
   }, [nextView, setParams, turning]);
 
   const openFloor = useCallback((n: number) => stage.current?.zoomTo(n), []);
@@ -109,7 +110,7 @@ export function TowerPage() {
 
       <TowerSheet project={project} tower={tower} view={viewIndex} onOpen={openFloor} away={zooming} />
 
-      <div className={`pointer-events-none absolute inset-0 z-30 ${chrome}`}>
+      <div className={`pointer-events-none absolute inset-0 z-30 ${chrome}`} inert={zooming}>
         {levels && (
           <div className={`absolute inset-0 transition-opacity duration-300 ${turning ? 'opacity-0' : ''}`}>
             <LevelScale project={project} tower={tower} levels={levels} onOpen={openFloor} onUse={setOnScale} />

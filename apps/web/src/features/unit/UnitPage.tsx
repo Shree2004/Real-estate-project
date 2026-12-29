@@ -139,7 +139,7 @@ export function UnitPage() {
   );
 
   // Tap the figure: step into the picked room, else the living room.
-  const living = Math.max(0, layout.rooms.findIndex((r) => r.kind === 'living'));
+  const living = Math.max(0, layout.rooms.findIndex((r) => r.kind === 'living' && !/dining/i.test(r.name)));
   const start = () => walk(selected !== null && selected < layout.rooms.length ? selected : living);
   const pegman = <Pegman compact={!wide} pickAt={(x, y) => pickRef.current?.(x, y) ?? null} onCarry={setCarrying} onOver={setHovered} onDrop={walk} onTap={start} />;
 

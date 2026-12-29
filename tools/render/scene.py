@@ -891,10 +891,11 @@ finish.fruit()
 
 # ---------------------------------------------------------------- water, and the light it throws
 
-# A brass urli of floating marigolds: (room, where it stands, where its ripples come from and fall).
+# A brass urli of floating marigolds, in a corner nobody walks through: (room, where it stands,
+# where its ripples come from and fall).
 URLI = {
-    "3bhk": [("living", (9.12, -2.08), (9.9, -2.3, 0.3), (8.54, -2.0, 1.5)), ("foyer", (10.74, -10.62), (11.5, -10.75, 0.3), (10.37, -10.55, 1.5))],
-    "2bhk": [("living", (7.5, -6.68), (8.3, -6.45, 0.3), (7.02, -6.6, 1.5))],
+    "3bhk": [("living", (8.81, -2.13), (9.75, -2.2, 0.3), (8.54, -2.1, 1.5)), ("foyer", (10.74, -10.62), (11.5, -10.75, 0.3), (10.37, -10.55, 1.5))],
+    "2bhk": [("living", (7.285, -6.98), (8.1, -6.8, 0.3), (7.02, -6.95, 1.5))],
 }
 RIPPLE = float(opts.get("ripple", 3))
 for slug, at, start, wall in URLI.get(TYPE, []):

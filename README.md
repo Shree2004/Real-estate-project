@@ -95,6 +95,7 @@ The renders are made offline with [Blender](https://www.blender.org) (free) from
 
 ```powershell
 python -I tools/render/fetch_assets.py
+npx jiti tools/render/check-home.ts
 npx jiti tools/render/export-home.ts
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup --python tools/render/sky.py
 python -P tools/render/outlook.py
@@ -105,6 +106,7 @@ python -P tools/render/publish.py
 
 1. `fetch_assets.py` downloads the Poly Haven assets into `tools/render/cache/` (about 350 MB, not committed).
 2. `export-home.ts` writes each home type's rooms, furniture, lights and doorway views to `tools/render/cache/<type>.json`.
+   - Run `check-home.ts` first after any change to a plan (`packages/shared/src/mock/layouts.ts`). It walks both homes on paper and names what would be wrong in a real one: furniture overlapping, through a wall or across a door's swing or a window, a fridge, wardrobe or WC with no floor to stand on in front of it, a way through that is too narrow. `--map` also draws the plan in text.
 3. `sky.py` renders the garden and the skies that light the rooms, one panorama per floor band, in about a minute. `outlook.py` then makes what the windows show above floor 5: the two sky pictures of the front page, mixed to an hour between day and sunset, wrapped round a full turn under the photographed sky, with the near treetops painted in from pieces of the same forest.
 4. `scene.py` builds the scene and renders each room (Cycles, GPU, denoised) to `tools/render/cache/out/<type>/<room>.png`, clear glass left transparent, plus a small all-round render from the same spot (`<room>.all.png`) for walking.
    - `dress.py` furnishes it: bedding draped by a cloth simulation (kept in `cache/sim/`), soft cushions, pleated curtains, rugs, cove-lit ceilings, wall mouldings, prints, books, plants, a pressed steel sink. It keeps every piece's place and size from the plan. Only plants may move, by up to half a metre, so no leaf goes through a wall (`scene.py: stand`).

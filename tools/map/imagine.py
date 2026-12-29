@@ -33,7 +33,7 @@ PLACES = {
     "Lantern Arcade": (900, -7000),
     "Cloudport Airport": (2700, -13000),
 }
-NAMES = [{"text": "Moonlit Bay", "at": [-6950, -11600]}, {"text": "Old Harbour", "at": [8900, -4300]}]
+NAMES = [{"text": "Moonlit Bay", "at": [-8150, -11600]}, {"text": "Old Harbour", "at": [12100, -3900]}]
 # km/h by class: motorway, main, secondary, tertiary, street. Only to choose sensible ways.
 SPEED = [70, 45, 34, 26, 16]
 NORTH, SOUTH = -25000, 5200

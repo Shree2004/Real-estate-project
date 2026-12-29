@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { CameraControls, ContactShadows, Environment, Lightformer, Line } from '@react-three/drei';
 import * as THREE from 'three';
-import { bounds, contains, innerPoint, isRect, roomSize, windowSides, type LayoutRoom, type Pt, type Side, type UnitLayout } from '@re/shared';
+import { bounds, boxesOf, contains, innerPoint, isRect, roomSize, windowSides, type LayoutRoom, type Pt, type Side, type UnitLayout } from '@re/shared';
 import { Projector, type Anchor } from './Projector';
 import { Person } from './icons';
 import { buildRailings, buildShafts, buildShaftWalls, buildSolids, buildWalls, DOOR_HEIGHT, entryOf, furnish, furnishItems, toPlan, WALL_H, type Piece, type WallPiece } from './model';
@@ -323,9 +323,14 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
       c.rotateTo(Math.PI * 0.12, 0.82, true);
       c.dollyTo(dist, true);
     } else if (command.type === 'top') {
+      // Square to the screen, whichever way round it is nearest to, and all of it between the bars.
+      const q = Math.round(c.azimuthAngle / (Math.PI / 2));
+      const [w, h] = q % 2 ? [H, W] : [W, H];
+      const cam = c.camera as THREE.PerspectiveCamera;
+      const half = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
       c.setTarget(0, 0, 0, true);
-      c.rotateTo(c.azimuthAngle, 0.0001, true);
-      c.dollyTo(dist * 1.15, true);
+      c.rotateTo((q * Math.PI) / 2, 0.0001, true);
+      c.dollyTo(Math.max(h / (2 * half * 0.72), w / (2 * half * cam.aspect * 0.74)) + WALL_H, true);
     } else if (command.type === 'turn') {
       c.rotate(command.by, 0, true);
     } else if (command.type === 'room') {
@@ -431,7 +436,7 @@ function Home({
   const floors = useMemo(() => all.map((r) => new THREE.ShapeGeometry(shapeOf(r.outline, W, H))), [all, W, H]);
   const mats = floorMaterials();
   // Under each room (so the steps in the home's outline stay open) and each balcony.
-  const slabs = useMemo(() => all.map((r) => bounds(r.outline)), [all]);
+  const slabs = useMemo(() => all.flatMap((r, i) => boxesOf(r.outline).map((b) => ({ ...b, edge: i < layout.rooms.length ? 0.9 : 0 }))), [all, layout]);
   const pick = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
     const p = toPlan(layout, e.point.x, e.point.z);
     const i = all.findIndex((r) => contains(r.outline, p));
@@ -469,7 +474,7 @@ function Home({
     >
       {/* Slab under the home and its balconies. */}
       {slabs.map((b, i) => (
-        <mesh key={i} geometry={BOX} material={SLAB_MAT} position={[b.x + b.w / 2 - W / 2, -0.8, b.y + b.h / 2 - H / 2]} scale={[b.w + (i < layout.rooms.length ? 0.9 : 0), 0.8, b.h + (i < layout.rooms.length ? 0.9 : 0)]} receiveShadow castShadow />
+        <mesh key={i} geometry={BOX} material={SLAB_MAT} position={[b.x + b.w / 2 - W / 2, -0.8, b.y + b.h / 2 - H / 2]} scale={[b.w + b.edge, 0.8, b.h + b.edge]} receiveShadow castShadow />
       ))}
       {/* Floors. */}
       {all.map((r, i) => (

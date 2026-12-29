@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useVisit } from '../../store/visit';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { floorSummary, nearestOpenFloor, type Project, type Tower, type UnitStatus } from '@re/shared';
+import { boxesOf, floorSummary, nearestOpenFloor, type Project, type Tower, type UnitStatus } from '@re/shared';
 import { useProject } from '../../data/useProject';
 import { PlanArt, PlanOverlay } from './FloorPlan';
 import { Backdrop } from '../../components/Backdrop';
@@ -17,22 +17,59 @@ import { drawingFor, type FloorDrawing } from './plans';
 const EASE = [0.22, 1, 0.36, 1] as const;
 const ALL: UnitStatus[] = ['available', 'hold', 'sold'];
 
-/** Largest box of this aspect ratio that fits the element. */
+/** Largest box of this aspect ratio that fits the element, and the space left beside and above it. */
 function useFit(aspect: number) {
   // A callback ref: the phone and desktop layouts each have their own box, and the plan follows whichever is on screen.
   const [el, ref] = useState<HTMLDivElement | null>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [size, setSize] = useState({ w: 0, h: 0, spareX: 0, spareY: 0 });
   useLayoutEffect(() => {
     if (!el) return;
     const ro = new ResizeObserver(([e]) => {
       const { width, height } = e.contentRect;
       const w = Math.min(width, height * aspect);
-      setSize({ w, h: w / aspect });
+      setSize({ w, h: w / aspect, spareX: (width - w) / 2, spareY: (height - w / aspect) / 2 });
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, [el, aspect]);
   return [ref, size] as const;
+}
+
+/** The card's size on the page (px), at its fullest. */
+const CARD = { w: 264, h: 236 };
+
+/**
+ * Where a home's card goes: close by, but not over the home it is about, nor (if it can be
+ * helped) over the other homes, the core or the names round the plan. Its top left corner, px.
+ */
+function besideHome(d: FloorDrawing, code: string, fit: { w: number; h: number; spareX: number; spareY: number }) {
+  const k = fit.w / d.width;
+  const px = (b: { x: number; y: number; w: number; h: number }) => ({ x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k });
+  const own = d.units.filter((u) => u.code === code).flatMap((u) => boxesOf(u.outline).map(px));
+  const P = d.plate;
+  const others = [
+    ...d.units.filter((u) => u.code !== code).flatMap((u) => boxesOf(u.outline).map((b) => ({ ...px(b), cost: 2 }))),
+    { ...px(d.coreBox), cost: 1 },
+    // The names of what lies left and right, and the compass.
+    { x: P.x * k - 58, y: fit.h / 2 - 50, w: 30, h: 100, cost: 3 },
+    { x: (P.x + P.w) * k + 28, y: fit.h / 2 - 50, w: 30, h: 100, cost: 3 },
+    { x: fit.w - 54 * k, y: 0, w: 54 * k, h: 64 * k, cost: 3 },
+  ];
+  const over = (x: number, y: number, b: { x: number; y: number; w: number; h: number }) =>
+    Math.max(0, Math.min(x + CARD.w, b.x + b.w) - Math.max(x, b.x)) * Math.max(0, Math.min(y + CARD.h, b.y + b.h) - Math.max(y, b.y));
+  const gap = (x: number, y: number) => Math.min(...own.map((b) => Math.hypot(Math.max(0, b.x - x - CARD.w, x - b.x - b.w), Math.max(0, b.y - y - CARD.h, y - b.y - b.h))));
+  let best = { left: 0, top: 0 };
+  let least = Infinity;
+  const right = Math.max(-fit.spareX, fit.w + fit.spareX - CARD.w);
+  const bottom = Math.max(-fit.spareY, fit.h + fit.spareY - CARD.h);
+  for (let x = -fit.spareX; x <= right; x += 8)
+    for (let y = -fit.spareY; y <= bottom; y += 8) {
+      let cost = Math.abs(gap(x, y) - 10) * 60;
+      for (const b of own) cost += over(x, y, b) * 4;
+      for (const b of others) cost += over(x, y, b) * b.cost;
+      if (cost < least) [least, best] = [cost, { left: x, top: y }];
+    }
+  return best;
 }
 
 /**
@@ -229,18 +266,7 @@ export function FloorPage() {
   const status = useMemo(() => Object.fromEntries(homes.map((h) => [h.slotCode, h.status])), [homes]);
   const k = fit.w / drawing.width;
 
-  // Card beside the picked home's marker, on the side with more room.
-  let cardPos: { left?: number; right?: number; top: number } | null = null;
-  const unitDrawn = drawing.units.find((u) => u.code === active);
-  if (!phone && unitDrawn && fit.w) {
-    const px = unitDrawn.badge.x * k;
-    const py = unitDrawn.badge.y * k;
-    const top = Math.min(Math.max(py, 140), fit.h - 140);
-    // Outside of the home (away from the lobby, where the other markers sit), if it fits.
-    const outer = px < fit.w / 2 ? px - 34 - 264 >= -12 : px + 34 + 264 <= fit.w + 12;
-    const toLeft = px < fit.w / 2 ? outer : !outer;
-    cardPos = toLeft ? { right: fit.w - px + 34, top } : { left: px + 34, top };
-  }
+  const cardPos = useMemo(() => (!phone && active && fit.w ? besideHome(drawing, active, fit) : null), [phone, active, fit, drawing]);
 
   const drawn = useDrawn(fit.w > 0);
 
@@ -307,7 +333,7 @@ export function FloorPage() {
         {cardPos && activeHome && !leaving && (
           <motion.div
             key="card"
-            className="absolute z-10 w-[264px] -translate-y-1/2"
+            className="absolute z-10 w-[264px]"
             style={cardPos}
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}

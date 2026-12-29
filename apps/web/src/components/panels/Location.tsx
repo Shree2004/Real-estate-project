@@ -59,7 +59,7 @@ export function Location({ project, onClose }: { project: Project; onClose: () =
         {data && !failed && <AreaMap data={data} stops={stops} picked={picked} onPick={setPicked} onDrive={onDrive} onFail={fail} />}
         {failed && <p className="absolute inset-0 grid place-items-center text-[14px] text-(--s-ink2)">The map didn&rsquo;t load. The places are listed below.</p>}
         {data && !failed && (
-          <p className={`pointer-events-none absolute bottom-3 left-5 text-[13px] leading-5 text-(--s-ink2) transition-opacity duration-300 sm:left-7 ${picked ? 'opacity-0' : ''}`}>
+          <p className={`pointer-events-none absolute bottom-3 left-3 rounded-[5px] bg-[#0b0f19]/70 px-2 text-[13px] leading-6 text-(--s-ink2) transition-opacity duration-300 sm:left-5 ${picked ? 'opacity-0' : ''}`}>
             Tap a place to drive there<span className="max-sm:hidden">, drag to turn the map</span>
           </p>
         )}

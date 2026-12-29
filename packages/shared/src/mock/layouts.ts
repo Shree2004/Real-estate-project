@@ -38,11 +38,15 @@ const room = ([name, ...shape]: Spec): LayoutRoom => ({
  * tables beside it and dining chairs stay tucked in at the table.
  *
  * `extra` adds, in feet, the fittings the sample-flat brief puts in each room (wall units,
- * mirrors, lights, the AC, plants) and fittings placed by hand where the drawing is too small
- * to read (the toilets and kitchens).
+ * mirrors, lights, the AC, plants) and what is placed by hand: where the drawing is too small
+ * to read (the toilets and kitchens), and where at its labelled size a room as drawn could not
+ * be lived in (a wardrobe that can't open, chairs across the balcony door). Doors open into
+ * their rooms, back against the nearest wall. `tools/render/check-home.ts` checks all of it.
  */
 type Px = [x0: number, y0: number, x1: number, y1: number];
 type RoomDef = [name: string, shape: [number, number, number, number] | Pt[], drawn?: Px];
+/** A door: its two ends, and which of them is hinged. */
+type Door = [a: Pt, b: Pt, hinge: 'a' | 'b'];
 type Extra = [kind: ItemKind, x: number, y: number, w: number, d: number, back?: Side, z?: number, h?: number];
 
 /** The drawing's own scale, near enough, in pixels a foot. */
@@ -59,7 +63,7 @@ function drawn(opts: {
   solids?: Box[];
   windows: [Pt, Pt][];
   sliders: [Pt, Pt][];
-  doors: [Pt, Pt][];
+  doors: Door[];
   open: [Pt, Pt][];
   entry: [Pt, Pt];
   /** [what, room it stands in, where the drawing has it, the side its back is to]. */
@@ -148,7 +152,7 @@ function drawn(opts: {
     outdoor: opts.outdoor.map(spec).map(room),
     openings: [
       op('entry')(opts.entry),
-      ...opts.doors.map(op('door')),
+      ...opts.doors.map(([a, b, hinge]): Opening => ({ kind: 'door', a, b, hinge })),
       ...opts.open.map(op('open')),
       ...opts.sliders.map(op('slider')),
       ...opts.windows.map(op('window')),
@@ -168,6 +172,8 @@ const v = (x: number, y0: number, y1: number): [Pt, Pt] => [
   [x, y0],
   [x, y1],
 ];
+const LO = 'a' as const;
+const HI = 'b' as const;
 
 /**
  * 3 BHK (homes 01 and 03): master bedroom and bedroom 2 across the top with toilet 2 and its
@@ -193,9 +199,17 @@ export const LAYOUT_3BHK = drawn({
   ],
   outdoor: [['Balcony', [29.5, 0, 11.5, 5], [762, 145, 870, 183]]],
   shafts: [{ x: 23, y: 4, w: 5, h: 3 }],
-  windows: [h(0, 1, 11), v(0, 1.5, 5.5), h(3, 13, 22), h(7, 24, 27), v(0, 16, 19), v(2, 22, 29), h(31, 3, 13), h(31, 15, 18), h(38.5, 20, 23), h(38.5, 26, 32)],
+  windows: [h(0, 1, 11), v(0, 1.5, 5.5), h(3, 13, 22), h(7, 24, 27), v(0, 16, 19), v(2, 22, 29), h(31, 3, 13), h(31, 15, 18), h(38.5, 20, 23), h(38.5, 27, 32)],
   sliders: [h(5, 30, 40.5)],
-  doors: [h(15, 8.75, 11.75), h(15, 4, 7), h(15, 19, 22), h(15, 23.5, 26.5), h(20, 10, 13), h(23, 15, 18), h(30.5, 19.5, 22.5)],
+  doors: [
+    [...h(15, 8.75, 11.75), HI],
+    [...h(15, 5.25, 7.75), HI],
+    [...h(15, 19.75, 22.75), HI],
+    [...h(15, 25.25, 27.75), HI],
+    [...h(20, 10.75, 13.75), HI],
+    [...h(23, 14.25, 16.75), LO],
+    [...h(30.5, 21, 23.5), HI],
+  ],
   // Living, dining and hall are one open space, as drawn: no wall anywhere along the hall's stepped edge.
   open: [v(28, 15, 21), h(21, 28, 31), h(21, 31, 41), v(31, 21, 30.5), h(30.5, 24, 26.5), h(30.5, 34, 41)],
   entry: v(41, 33.5, 37),
@@ -207,20 +221,8 @@ export const LAYOUT_3BHK = drawn({
     ['bed', 'Master bedroom', [566, 175, 631, 232], 'right'],
     ['nightstand', 'Master bedroom', [617, 234, 631, 247], 'right'],
     ['wardrobe', 'Master bedroom', [525, 290, 557, 302], 'bottom'],
-    // Bedroom 2
-    ['nightstand', 'Bedroom 2', [641, 177, 654, 189], 'left'],
-    ['bed', 'Bedroom 2', [641, 189, 700, 241], 'left'],
-    ['nightstand', 'Bedroom 2', [641, 245, 654, 258], 'left'],
+    // Bedroom 2 (its bed is placed by hand, to leave the wardrobe room to open)
     ['wardrobe', 'Bedroom 2', [641, 290, 695, 302], 'bottom'],
-    // Living
-    ['rug', 'Living', [792, 211, 850, 291]],
-    ['loungeChair', 'Living', [795, 194, 816, 215], 'top'],
-    ['loungeChair', 'Living', [821, 194, 842, 215], 'top'],
-    ['sideTable', 'Living', [847, 196, 862, 210]],
-    ['coffeeTable', 'Living', [810, 230, 826, 267], 'right'],
-    ['sofa', 'Living', [842, 215, 866, 284], 'right'],
-    ['sideTable', 'Living', [850, 287, 862, 300]],
-    ['tv', 'Living', [766, 215, 771, 277], 'left'],
     // Balcony
     ['planter', 'Balcony', [762, 146, 776, 182], 'left'],
     ['planter', 'Balcony', [855, 146, 869, 182], 'right'],
@@ -234,19 +236,23 @@ export const LAYOUT_3BHK = drawn({
     ['chair', 'Dining', [766, 371, 775, 386], 'left'],
     ['chair', 'Dining', [802, 350, 811, 365], 'right'],
     ['chair', 'Dining', [802, 371, 811, 386], 'right'],
-    // Bedroom 3
-    ['bed', 'Bedroom 3', [570, 406, 621, 468], 'bottom'],
-    ['nightstand', 'Bedroom 3', [556, 454, 569, 468], 'bottom'],
-    ['nightstand', 'Bedroom 3', [622, 454, 635, 468], 'bottom'],
-    ['wardrobe', 'Bedroom 3', [635, 402, 648, 468], 'right'],
   ],
   extra: [
-    // Living: the sofa wall (panel, carved art, pendant, plant), the TV wall's AC, a ceiling fan comes with the room.
-    ['panel', 40.8, 7, 0.2, 9.6, 'right', 0, 3.3],
-    ['art', 40.85, 9.6, 0.15, 4.4, 'right'],
-    ['pendant', 38.9, 16.4, 0.8, 0.8],
-    ['plantTall', 39.6, 18.6, 1.3, 1.3],
-    ['ac', 28, 9.6, 0.75, 3, 'left'],
+    // Living, as drawn but three feet further in, so there's a way along the balcony doors behind the chairs.
+    ['rug', 31.8, 8.6, 6.8, 8.6],
+    ['loungeChair', 31.9, 8.1, 2.35, 2.3, 'top'],
+    ['loungeChair', 34.75, 8.1, 2.35, 2.3, 'top'],
+    ['sideTable', 39.1, 7.2, 1.6, 1.6],
+    ['sofa', 38.35, 8.9, 2.65, 7.65, 'right'],
+    ['coffeeTable', 34.2, 11.7, 2.1, 2.1, 'right'],
+    ['sideTable', 39.2, 16.65, 1.4, 1.4],
+    ['tv', 28, 9.1, 0.55, 4.5, 'left'],
+    // The sofa wall (panel, carved art, pendant, plant), the AC beside the TV; a ceiling fan comes with the room.
+    ['panel', 40.8, 8, 0.2, 9.6, 'right', 0, 3.3],
+    ['art', 40.85, 10.5, 0.15, 4.4, 'right'],
+    ['pendant', 39.5, 16.95, 0.8, 0.8],
+    ['plantTall', 39.6, 19.2, 1.3, 1.3],
+    ['ac', 28, 5.05, 0.75, 2.6, 'left'],
     // Hall: slim console with a round mirror on the way to the bedrooms.
     ['console', 13.5, 15, 4, 1.1, 'top'],
     ['mirror', 14.4, 15, 2.2, 0.12, 'top', 3.7, 2.2],
@@ -263,56 +269,64 @@ export const LAYOUT_3BHK = drawn({
     ['pendant', 10.75, 1.05, 0.7, 0.7, 'top', 5.6],
     ['pendant', 10.75, 8.95, 0.7, 0.7, 'top', 5.6],
     ['plantTall', 3.8, 0.25, 1.2, 1.2],
-    ['dresser', 0, 9.95, 1.5, 2.9, 'left'],
-    ['mirrorTall', 0, 10.55, 0.12, 1.7, 'left'],
-    ['sconce', 0, 12.4, 0.4, 0.4, 'left'],
-    ['stool', 1.7, 10.9, 1.1, 1.1],
-    ['shelf', 7.15, 14.2, 1.5, 0.8, 'bottom'],
-    ['photos', 7.15, 14.9, 1.5, 0.1, 'bottom'],
+    ['dresser', 0, 6.4, 1.5, 2.9, 'left'],
+    ['mirrorTall', 0, 7, 0.12, 1.7, 'left'],
+    ['sconce', 0, 8.85, 0.4, 0.4, 'left'],
+    ['stool', 1.2, 7.3, 1.1, 1.1],
+    ['shelf', 3.65, 14.2, 1.45, 0.8, 'bottom'],
+    ['photos', 3.65, 14.9, 1.45, 0.1, 'bottom'],
     ['ac', 8.9, 14.25, 2.8, 0.75, 'bottom'],
     ['rug', 3.4, 1, 8.4, 8.8],
-    // Bedroom 2: pendant by the bed, study desk under the window, cane armchair, dresser with an arched mirror, AC.
-    ['pendant', 12.45, 3.45, 0.7, 0.7, 'top', 5.6],
-    ['desk', 19, 3, 3.6, 1.9, 'top'],
-    ['plantTall', 21.9, 5.3, 1.1, 1.1],
-    ['armchair', 20.6, 8, 2.4, 2.2, 'right'],
-    ['dresser', 18.1, 13.65, 0.85, 1.35, 'bottom'],
-    ['mirrorArch', 18.1, 14.88, 0.85, 0.12, 'bottom'],
+    // Bedroom 2: bed with a bedside table and pendant at the window, a wall light on the wardrobe's side,
+    // study desk under the window, cane armchair, full-length arched mirror by the door, AC.
+    ['nightstand', 12, 3.5, 1.4, 1.3, 'left'],
+    ['bed', 12, 4.85, 6.4, 5.4, 'left'],
+    ['sconce', 12, 10.75, 0.4, 0.4, 'left', 4.4],
+    ['pendant', 12.4, 3.8, 0.7, 0.7, 'top', 5.6],
+    ['desk', 19.1, 3, 3.6, 1.9, 'top'],
+    ['armchair', 20.8, 8, 2.2, 2.2, 'right'],
+    ['plantTall', 21.85, 6.65, 1.1, 1.1],
+    ['mirrorArch', 18.2, 14.88, 1.35, 0.12, 'bottom', 0.7, 5.9],
     ['ac', 14, 3, 3, 0.75, 'top'],
-    ['rug', 13.2, 4, 7.6, 7],
-    // Bedroom 3: wall-mounted study desk with shelves, window seat, cane bench at the bed's foot, oval mirror, pendant, AC.
-    ['desk', 2.4, 20, 5.2, 1.8, 'top'],
-    ['plant', 8, 20.25, 1, 1],
-    ['ac', 2.9, 20, 3, 0.75, 'top'],
-    ['windowSeat', 2, 22.4, 1.6, 6.2, 'left'],
-    ['bench', 5.6, 22.55, 3.8, 1.2, 'bottom'],
-    ['mirrorOval', 13.55, 20.7, 0.4, 1.9, 'right'],
-    ['pendant', 10.95, 29.45, 0.7, 0.7, 'top', 5.5],
-    ['rug', 4.2, 22.8, 6.9, 7.9],
-    // Toilets: shower behind glass, floating vanity with mirror, wall-hung WC.
+    ['rug', 13.2, 4.2, 7.2, 6.8],
+    // Bedroom 3: bed with a table each side, the wardrobe clear of them and of the window, wall-mounted
+    // study desk with shelves, oval mirror by the door, a plant in the window corner, pendant, AC.
+    ['bed', 4.1, 24.5, 5.3, 6.5, 'bottom'],
+    ['nightstand', 2.75, 29.6, 1.3, 1.4, 'bottom'],
+    ['nightstand', 9.45, 29.6, 1.3, 1.4, 'bottom'],
+    ['wardrobe', 12, 23, 2, 6.4, 'right'],
+    ['desk', 2.2, 20, 4.6, 1.8, 'top'],
+    ['ac', 3, 20, 3, 0.75, 'top'],
+    ['mirrorOval', 8, 20.05, 1.9, 0.4, 'top'],
+    ['plantTall', 12.5, 29.6, 1.1, 1.1],
+    ['pendant', 9.75, 29.95, 0.7, 0.7, 'top', 5.5],
+    ['rug', 3.2, 24.9, 7.1, 5],
+    // Toilets: basin by the door, wall-hung WC, then the shower behind glass, all off one clear way in.
     ['shower', 23, 7, 5, 3, 'top'],
-    ['basin', 23, 10.9, 1.7, 2.1, 'left'],
-    ['wc', 26.3, 11.3, 1.7, 1.5, 'right'],
+    ['wc', 23, 10.5, 1.7, 1.5, 'left'],
+    ['basin', 23, 12.6, 1.7, 2.1, 'left'],
     ['shower', 0, 15, 3, 5, 'left'],
     ['wc', 3.7, 18.3, 1.5, 1.7, 'bottom'],
-    ['basin', 5.6, 18.4, 2.2, 1.6, 'bottom'],
+    ['basin', 5.75, 18.4, 2.2, 1.6, 'bottom'],
     ['shower', 14, 28, 5, 3, 'bottom'],
-    ['basin', 17.3, 24.2, 1.7, 2.1, 'right'],
-    ['wc', 14, 25.2, 1.7, 1.5, 'left'],
-    // Kitchen: cooking counter with the hob and chimney, sink under the window, fridge and tall oven unit opposite, pantry by the way in.
-    ['counter', 31.9, 30.5, 2.1, 8, 'right'],
-    ['hob', 31.95, 33.1, 2, 2, 'right'],
+    ['wc', 17.3, 26, 1.7, 1.5, 'right'],
+    ['basin', 17.3, 23.3, 1.7, 2.1, 'right'],
+    // Kitchen: the fridge straight ahead as you come in, open floor before it; from it the worktop runs on
+    // to the sink under the window and round to the hob and chimney, ending at the oven unit; a slim larder.
+    ['fridge', 24, 36.1, 2.6, 2.4, 'bottom'],
     ['sink', 26.6, 36.45, 5.3, 2.05, 'bottom'],
-    ['fridge', 24, 35.9, 2.4, 2.6, 'left'],
-    ['appliance', 24, 33.5, 2, 2.3, 'left'],
-    ['uppers', 24, 30.95, 1.2, 2.4, 'left'],
-    ['purifier', 24, 31.4, 0.45, 0.9, 'left'],
-    ['tallCabinet', 27.2, 30.5, 2, 1.8, 'top'],
+    ['counter', 31.9, 32.8, 2.1, 5.7, 'right'],
+    ['hob', 31.95, 33.95, 2, 2, 'right'],
+    ['appliance', 32, 30.5, 2, 2.3, 'right'],
+    ['uppers', 32.85, 36.3, 1.15, 2.2, 'right'],
+    ['purifier', 33.55, 37.3, 0.45, 0.9, 'right'],
+    ['tallCabinet', 27, 30.5, 2, 1.2, 'top'],
+    ['photos', 24, 32.4, 0.1, 1.5, 'left'],
     // Utility: washer under a quartz top, small steel sink, tall cabinet, ceiling drying rack.
     ['washer', 19.15, 36.4, 2.1, 2.1, 'bottom'],
     ['sink', 21.4, 36.6, 2.5, 1.9, 'bottom'],
-    ['tallCabinet', 19, 32, 1.8, 2.4, 'left'],
-    ['rack', 19.9, 33, 3.2, 2.5],
+    ['tallCabinet', 19, 31, 1.75, 2.4, 'left'],
+    ['rack', 19.9, 33.7, 3.2, 2.5],
     // Balcony: chai table between the cane chairs, vertical garden on the end wall, brass lantern, jute mat.
     ['roundTable', 34.6, 1.5, 1.4, 1.4],
     ['garden', 29.5, 0.4, 0.4, 4.2, 'left'],
@@ -324,14 +338,16 @@ export const LAYOUT_3BHK = drawn({
 /**
  * 2 BHK (home 02), as the plan draws it below the lift lobby: front door at the top into the
  * dining room, the living room and balcony below it, kitchen and utility to the right, the
- * two toilets and the duct along the top left, and the two bedrooms along the bottom.
+ * two toilets and the duct along the top left, and the two bedrooms along the bottom. Toilet 2
+ * stands a little up and to the right of where it is drawn, at its own size: that makes the way
+ * to the bedrooms three feet wide all along.
  */
 export const LAYOUT_2BHK = drawn({
   size: [42.5, 30],
   rooms: [
     ['Toilet', [0, 4, 8, 5], [800, 502, 900, 540]],
-    ['Toilet 2', [13, 1, 5, 8], [925, 465, 972, 540]],
-    ['Hall', [[8, 4], [13, 4], [13, 9], [18, 9], [18, 0], [23, 0], [23, 11], [12, 11], [12, 9], [8, 9]]],
+    ['Toilet 2', [15, 0, 5, 8], [925, 465, 972, 540]],
+    ['Hall', [[8, 4], [15, 4], [15, 8], [20, 8], [20, 0], [23, 0], [23, 11], [12, 11], [12, 9], [8, 9]]],
     ['Dining', [23, 0, 8.5, 9], [995, 470, 1080, 560]],
     ['Living', [23, 9, 11.5, 16], [995, 560, 1087, 673]],
     ['Kitchen', [34.5, 9, 8, 10], [1100, 535, 1160, 625]],
@@ -340,40 +356,30 @@ export const LAYOUT_2BHK = drawn({
     ['Bedroom 2', [12, 11, 11, 12], [903, 572, 990, 690]],
   ],
   outdoor: [['Balcony', [23, 25, 11, 5], [997, 675, 1100, 713]]],
-  shafts: [{ x: 8, y: 1, w: 5, h: 3 }],
-  windows: [v(0, 5, 8), v(0, 12, 20), h(23, 1, 11), h(23, 13, 22), v(42.5, 10, 15.8), v(39, 20, 25), h(26, 35, 38.5)],
+  shafts: [{ x: 8, y: 1, w: 7, h: 3 }],
+  windows: [v(0, 5, 8), v(15, 1.3, 2.8), v(0, 12, 20), h(23, 1, 11), h(23, 13, 22), v(42.5, 10, 15.8), v(39, 20, 25), h(26, 35, 38.5)],
   sliders: [h(25, 24, 33)],
-  doors: [h(9, 9, 12), v(8, 5, 8), h(11, 13, 16), v(18, 5, 8), h(19, 35, 38), v(34.5, 9.5, 12.5)],
+  doors: [
+    [...h(9, 8.75, 11.75), HI],
+    [...v(8, 4.25, 6.75), LO],
+    [...h(11, 12.25, 15.25), LO],
+    [...v(20, 5.25, 7.75), HI],
+    [...h(19, 36.3, 38.8), HI],
+    [...v(34.5, 9.5, 12.5), LO],
+  ],
   open: [v(23, 0, 9), v(23, 9, 11), h(9, 23, 31.5)],
   entry: h(0, 23.5, 27),
   furniture: [
-    // Master bedroom
+    // Master bedroom (its bed is placed by hand, to leave both wardrobes room to open)
     ['wardrobe', 'Master bedroom', [800, 545, 850, 557], 'top'],
-    ['nightstand', 'Master bedroom', [802, 585, 815, 598], 'left'],
-    ['bed', 'Master bedroom', [802, 598, 865, 655], 'left'],
-    ['nightstand', 'Master bedroom', [802, 657, 815, 670], 'left'],
-    ['wardrobe', 'Master bedroom', [882, 587, 897, 672], 'right'],
-    // Bedroom 2
-    ['nightstand', 'Bedroom 2', [908, 611, 920, 623], 'left'],
-    ['bed', 'Bedroom 2', [908, 623, 967, 673], 'left'],
-    ['nightstand', 'Bedroom 2', [908, 675, 920, 687], 'left'],
     // Dining
-    ['diningTable', 'Dining', [1007, 522, 1043, 548], 'top'],
     ['chair', 'Dining', [1010, 515, 1022, 522], 'top'],
     ['chair', 'Dining', [1027, 515, 1039, 522], 'top'],
     ['chair', 'Dining', [1010, 548, 1022, 556], 'bottom'],
     ['chair', 'Dining', [1027, 548, 1039, 556], 'bottom'],
     ['chair', 'Dining', [998, 528, 1007, 543], 'left'],
     ['chair', 'Dining', [1043, 528, 1052, 543], 'right'],
-    // Living
-    ['rug', 'Living', [1018, 592, 1066, 648]],
-    ['tv', 'Living', [995, 575, 999, 635], 'left'],
-    ['sideTable', 'Living', [1072, 578, 1084, 590]],
-    ['sofa', 'Living', [1066, 593, 1087, 647], 'right'],
-    ['coffeeTable', 'Living', [1032, 607, 1052, 630], 'right'],
-    ['sideTable', 'Living', [1072, 652, 1084, 664]],
-    ['loungeChair', 'Living', [1023, 648, 1043, 668], 'bottom'],
-    ['loungeChair', 'Living', [1047, 648, 1066, 668], 'bottom'],
+    ['diningTable', 'Dining', [1005.5, 522, 1037.9, 548], 'top'],
     // Balcony
     ['planter', 'Balcony', [998, 676, 1012, 712], 'left'],
     ['planter', 'Balcony', [1085, 676, 1099, 712], 'right'],
@@ -381,57 +387,75 @@ export const LAYOUT_2BHK = drawn({
     ['loungeChair', 'Balcony', [1067, 682, 1084, 703], 'right'],
   ],
   extra: [
-    // Toilets.
+    // Toilets: basin, wall-hung WC, then the shower behind glass, all off one clear way in.
     ['shower', 0, 4, 3, 5, 'left'],
-    ['basin', 3.9, 4, 2, 1.6, 'top'],
     ['wc', 3.7, 7.3, 1.5, 1.7, 'bottom'],
-    ['shower', 13, 1, 5, 3, 'top'],
-    ['basin', 13, 4.4, 1.7, 2, 'left'],
-    ['wc', 13, 6.8, 1.7, 1.5, 'left'],
-    // Master bedroom: pendants by the bed, reading corner by the window, AC over the door, jute rug.
-    ['pendant', 0.55, 12.45, 0.7, 0.7, 'top', 5.6],
-    ['pendant', 0.55, 20.35, 0.7, 0.7, 'top', 5.6],
-    ['loungeChair', 7.6, 20.6, 2.2, 2.3, 'bottom'],
-    ['sideTable', 6.5, 21.6, 1, 1],
+    ['basin', 5.75, 7.4, 2.2, 1.6, 'bottom'],
+    ['shower', 15, 0, 5, 3, 'top'],
+    ['wc', 15, 3.5, 1.7, 1.5, 'left'],
+    ['basin', 15, 5.55, 1.7, 2.1, 'left'],
+    // Master bedroom: the bed with a table and a pendant each side, the long wardrobe, a reading corner
+    // by the window past its end, AC over the door, jute rug.
+    ['nightstand', 0, 13.55, 1.45, 1.35, 'left'],
+    ['bed', 0, 14.95, 7, 5.8, 'left'],
+    ['nightstand', 0, 20.8, 1.45, 1.35, 'left'],
+    ['wardrobe', 10, 12.4, 2, 6.8, 'right'],
+    ['pendant', 0.4, 13.85, 0.7, 0.7, 'top', 5.6],
+    ['pendant', 0.4, 21.1, 0.7, 0.7, 'top', 5.6],
+    ['loungeChair', 9.6, 20.45, 2.3, 2.2, 'right'],
+    ['sideTable', 10.9, 19.35, 1, 1],
     ['plantTall', 6, 9.15, 1.1, 1.1],
-    ['ac', 9.2, 9, 2.6, 0.75, 'top'],
-    ['rug', 1, 12.8, 8, 8.4],
-    // Bedroom 2: wardrobe beside the door, study desk under the window, armchair, pendant, AC.
+    ['ac', 8.95, 9, 2.6, 0.75, 'top'],
+    ['rug', 1, 14.4, 8, 7],
+    // Bedroom 2: bed with a table each side, wardrobe beside the door, study desk under the window, armchair, pendant, AC.
+    ['nightstand', 12, 14.2, 1.4, 1.3, 'left'],
+    ['bed', 12, 15.55, 6.4, 5.25, 'left'],
+    ['nightstand', 12, 20.85, 1.4, 1.3, 'left'],
     ['wardrobe', 16.4, 11, 6.6, 2, 'top'],
     ['desk', 19.1, 21.15, 3.6, 1.85, 'bottom'],
     ['plantTall', 21.9, 19.4, 1.1, 1.1],
-    ['armchair', 20.7, 15.2, 2.3, 2.2, 'right'],
-    ['pendant', 12.4, 14.7, 0.7, 0.7, 'top', 5.6],
-    ['ac', 22.25, 15, 0.75, 3, 'right'],
-    ['rug', 13, 15.3, 7, 7],
-    // Dining: crockery unit with the pooja niche, shoe cabinet by the front door, pendants over the table.
-    ['crockery', 30, 1.1, 1.5, 7, 'right'],
+    ['armchair', 20.8, 15.6, 2.2, 2.2, 'right'],
+    ['pendant', 12.35, 14.5, 0.7, 0.7, 'top', 5.6],
+    ['ac', 22.25, 15.2, 0.75, 3, 'right'],
+    ['rug', 13, 15, 7, 6.4],
+    // Dining: slim crockery unit with the pooja niche, shoe cabinet by the front door, pendants over the table.
+    ['crockery', 30.25, 1.1, 1.25, 7, 'right'],
     ['shoeCabinet', 27.4, 0, 2.5, 1.25, 'top'],
-    ['pendant', 25.1, 6.1, 0.9, 0.9, 'top', 5.5],
-    ['pendant', 26.9, 6.1, 0.9, 0.9, 'top', 5.5],
+    ['pendant', 24.3, 6.1, 0.9, 0.9, 'top', 5.5],
+    ['pendant', 26.1, 6.1, 0.9, 0.9, 'top', 5.5],
     // Hall: console and round mirror by the entrance.
-    ['console', 19, 0, 3.6, 1.1, 'top'],
-    ['mirror', 19.7, 0, 2.2, 0.12, 'top', 3.7, 2.2],
-    // Living: sofa wall panel and art, pendant, plant by the balcony, AC on the TV wall.
-    ['panel', 34.3, 13.8, 0.2, 7.6, 'right', 0, 3.3],
-    ['art', 34.35, 15.4, 0.15, 4.2, 'right'],
-    ['pendant', 33.3, 21.55, 0.8, 0.8],
+    ['console', 20.1, 0, 2.9, 1.1, 'top'],
+    ['mirror', 20.45, 0, 2.2, 0.12, 'top', 3.7, 2.2],
+    // Living, as drawn but moved between the kitchen door and the balcony doors, clear of both.
+    ['rug', 25.7, 13.6, 6.6, 7.6],
+    ['tv', 23, 14.2, 0.55, 5.6, 'left'],
+    ['sideTable', 33, 12.75, 1.3, 1.3],
+    ['sofa', 32.15, 14.1, 2.35, 6, 'right'],
+    ['coffeeTable', 28.2, 16.15, 2.1, 2.1, 'right'],
+    ['sideTable', 33, 20.15, 1.3, 1.3],
+    ['loungeChair', 25.95, 19.65, 2.2, 2.25, 'bottom'],
+    ['loungeChair', 28.7, 19.65, 2.2, 2.25, 'bottom'],
+    // The sofa wall's panel and art, pendant, plant by the balcony, AC beside the TV.
+    ['panel', 34.3, 13.3, 0.2, 7.6, 'right', 0, 3.3],
+    ['art', 34.35, 15, 0.15, 4.2, 'right'],
+    ['pendant', 33.25, 20.4, 0.8, 0.8],
     ['plantTall', 33.1, 23.4, 1.3, 1.3],
-    ['ac', 23, 13, 0.75, 3, 'left'],
-    // Kitchen: cooking counter under the window with the sink, hob and chimney past the window, fridge, oven unit and uppers opposite.
+    ['ac', 23, 21.7, 0.75, 2.6, 'left'],
+    // Kitchen: worktop under the window with the sink, hob and chimney past the window, fridge and oven unit opposite, uppers.
     ['counter', 40.4, 9, 2.1, 10, 'right'],
-    ['counter', 37.1, 9, 3.3, 2.1, 'top'],
-    ['sink', 40.45, 12.4, 2, 3, 'right'],
-    ['hob', 40.45, 16.4, 2, 2.2, 'right'],
-    ['uppers', 37.1, 9, 3.3, 1.15, 'top'],
-    ['purifier', 37.3, 9, 0.8, 0.45, 'top', 3.3, 1.3],
-    ['fridge', 34.5, 12.9, 2.4, 2.6, 'left'],
-    ['appliance', 34.5, 15.6, 2, 2.3, 'left'],
+    ['counter', 37.9, 9, 2.5, 2.1, 'top'],
+    ['sink', 40.45, 12.2, 2, 3, 'right'],
+    ['hob', 40.45, 15.85, 2, 2.1, 'right'],
+    ['uppers', 37.9, 9, 2.5, 1.15, 'top'],
+    ['purifier', 38.1, 9, 0.8, 0.45, 'top', 3.3, 1.3],
+    ['fridge', 34.5, 13.4, 2.4, 2.6, 'left'],
+    ['appliance', 34.5, 16.05, 1.9, 2.3, 'left'],
+    ['photos', 35.45, 9, 1.5, 0.1, 'top'],
     // Utility.
     ['washer', 34.6, 23.85, 2.1, 2.1, 'bottom'],
     ['sink', 36.85, 24.1, 2.1, 1.9, 'bottom'],
-    ['tallCabinet', 34.5, 19.9, 1.8, 2.4, 'left'],
-    ['rack', 35.4, 21.1, 2.8, 2.4],
+    ['tallCabinet', 34.5, 19.2, 1.6, 2.1, 'left'],
+    ['rack', 35.4, 21.6, 2.8, 2.4],
     // Balcony.
     ['roundTable', 27.8, 26.6, 1.4, 1.4],
     ['garden', 33.6, 25.4, 0.4, 4.2, 'right'],

@@ -32,6 +32,8 @@ export interface Opening {
   /** The two ends, both on the same wall line. */
   a: Pt;
   b: Pt;
+  /** A door's hinged end, so it opens back against the nearest wall. */
+  hinge?: 'a' | 'b';
 }
 
 export interface UnitLayout {
@@ -284,6 +286,22 @@ export function mainRect(pts: Pt[]): Box {
           }
         }
   return best;
+}
+
+/** An outline of square corners cut into boxes, a row at a time. */
+export function boxesOf(pts: Pt[]): Box[] {
+  const ys = [...new Set(pts.map((p) => p[1]))].sort((a, b) => a - b);
+  const xs = [...new Set(pts.map((p) => p[0]))].sort((a, b) => a - b);
+  const out: Box[] = [];
+  for (let j = 0; j + 1 < ys.length; j++) {
+    let run: Box | null = null;
+    for (let i = 0; i + 1 < xs.length; i++) {
+      if (!contains(pts, [(xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2])) run = null;
+      else if (run) run.w = xs[i + 1] - run.x;
+      else out.push((run = { x: xs[i], y: ys[j], w: xs[i + 1] - xs[i], h: ys[j + 1] - ys[j] }));
+    }
+  }
+  return out;
 }
 
 /**
