@@ -163,7 +163,7 @@ class Frame:
             self.m.box(mat, s0, s1, self.at + d0, self.at + d1, z0, z1, web, faces)
         else:
             # The face looks along -u; s runs along v.
-            self.m.box(mat, self.at + d0, self.at + d1, s0, s1, z0, z1, web)
+            self.m.box(mat, self.at + d0, self.at + d1, s0, s1, z0, z1, web, {"f": "l", "": ""}.get(faces, "flrtbk"))
 
 
 def room(fr, rnd, s0, s1, d, z0, z1, lit_p, deep=4.2):
@@ -209,7 +209,12 @@ def window(fr, rnd, s0, s1, d, z0, z1, panes, lit_p, sill=0.0, frame="metal", tr
     if sill:
         fr.box("spandrel", s0, s1, d, d + 0.1, z0, z0 + sill)
         z0 += sill
-    fr.box("glass", s0, s1, d + 0.04, d + 0.05, z0, z1, faces="f")
+    # One solid shape for the page, but a sheet of glass for every pane: see coated_glass.
+    fr.box("glass", s0, s1, d + 0.04, d + 0.05, z0, z1, faces="")
+    rows = [z0, z0 + (z1 - z0) * 0.34, z1] if transom else [z0, z1]
+    for k in range(panes):
+        for a, b in zip(rows, rows[1:]):
+            fr.box("glass", s0 + (s1 - s0) * k / panes, s0 + (s1 - s0) * (k + 1) / panes, d + 0.04, d + 0.05, a, b, web=False, faces="f")
     # Frames stand proud of the glass.
     fr.box(frame, s0, s0 + t, d - 0.06, d + 0.05, z0, z1, web=False)
     fr.box(frame, s1 - t, s1, d - 0.06, d + 0.05, z0, z1, web=False)
@@ -541,8 +546,12 @@ def outside_srgb(h):
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c) + (1.0,)
 
 
-def stone(name, color, joints=True, rough=0.62, var=0.1):
-    """Stone cladding: broad tonal drift, fine grain, and panel joints at every floor."""
+PANEL = 1.35  # m, the width of a cladding panel
+
+
+def stone(name, color, joints=True, rough=0.62, var=0.1, panels=0.0):
+    """Stone cladding: broad tonal drift, fine grain, and panel joints at every floor. panels: how
+    far one panel's tone may be from the next, as cut stone's always is."""
     mat = principled(name, color, rough)
     nt = mat.node_tree
     N = nt.nodes.new
@@ -583,6 +592,27 @@ def stone(name, color, joints=True, rough=0.62, var=0.1):
         f = math_("FRACT", math_("DIVIDE", math_("ADD", sep.outputs[2], 100 * STOREY - 0.1), STOREY / 2), 0)
         line = math_("LESS_THAN", f, 0.018)
         value = math_("SUBTRACT", value, math_("MULTIPLY", line, 0.4))
+    if panels:
+        # Which panel this is. (The offsets keep faces that lie on a round number off the edge
+        # between two cells.)
+        sp = N("ShaderNodeSeparateXYZ")
+        nt.links.new(tc, sp.inputs[0])
+        across = [math_("DIVIDE", math_("ADD", sp.outputs[k], 100 * PANEL + o), PANEL) for k, o in ((0, 0.37), (1, 0.613))]
+        up = math_("DIVIDE", math_("ADD", sp.outputs[2], 100 * STOREY - 0.1), STOREY / 2)
+        cell = N("ShaderNodeCombineXYZ")
+        for k, v in enumerate((*across, up)):
+            nt.links.new(math_("FLOOR", v, 0), cell.inputs[k])
+        wn = N("ShaderNodeTexWhiteNoise")
+        wn.noise_dimensions = "3D"
+        nt.links.new(cell.outputs[0], wn.inputs["Vector"])
+        value = math_("ADD", value, math_("MULTIPLY", math_("SUBTRACT", wn.outputs["Value"], 0.5), panels))
+        # The upright joints, on faces that look along the other axis.
+        nm = N("ShaderNodeSeparateXYZ")
+        nt.links.new(N("ShaderNodeTexCoord").outputs["Normal"], nm.inputs[0])
+        for k in (0, 1):
+            faces = math_("GREATER_THAN", math_("ABSOLUTE", nm.outputs[1 - k], 0), 0.7)
+            seam = math_("LESS_THAN", math_("FRACT", across[k], 0), 0.02)
+            value = math_("SUBTRACT", value, math_("MULTIPLY", math_("MULTIPLY", seam, faces), 0.25))
     mx = N("ShaderNodeMix")
     mx.data_type = "RGBA"
     mx.blend_type = "MULTIPLY"
@@ -598,8 +628,10 @@ def stone(name, color, joints=True, rough=0.62, var=0.1):
     return mat
 
 
-def coated_glass(name, tint, ior, extra=0.0, rough=0.0):
-    """Facade glass: clear with a tint, mirror-like at a glance (no refraction, so no noise)."""
+def coated_glass(name, tint, ior, extra=0.0, rough=0.0, tilt=0.0):
+    """Facade glass: clear with a tint, mirror-like at a glance (no refraction, so no noise).
+    tilt: how far a pane may lean out of true, degrees. No facade's panes are quite in line, so
+    each holds its own piece of the sky; that is what makes a tower look real."""
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -621,6 +653,24 @@ def coated_glass(name, tint, ior, extra=0.0, rough=0.0):
     bp.inputs["Distance"].default_value = 0.15
     nt.links.new(nz.outputs[0], bp.inputs["Height"])
     nt.links.new(bp.outputs[0], gl.inputs["Normal"])
+    if tilt:
+        geo = N("ShaderNodeNewGeometry")
+        wn = N("ShaderNodeTexWhiteNoise")
+        wn.noise_dimensions = "1D"
+        nt.links.new(geo.outputs["Random Per Island"], wn.inputs["W"])
+        lean = N("ShaderNodeVectorMath")
+        lean.operation = "MULTIPLY_ADD"
+        k = 2 * math.radians(tilt)
+        lean.inputs[1].default_value = (k, k, k)
+        lean.inputs[2].default_value = (-k / 2, -k / 2, -k / 2)
+        nt.links.new(wn.outputs["Color"], lean.inputs[0])
+        ad2 = N("ShaderNodeVectorMath")
+        nt.links.new(geo.outputs["Normal"], ad2.inputs[0])
+        nt.links.new(lean.outputs[0], ad2.inputs[1])
+        unit = N("ShaderNodeVectorMath")
+        unit.operation = "NORMALIZE"
+        nt.links.new(ad2.outputs[0], unit.inputs[0])
+        nt.links.new(unit.outputs[0], bp.inputs["Normal"])
     fr = N("ShaderNodeFresnel")
     fr.inputs["IOR"].default_value = ior
     ad = N("ShaderNodeMath")
@@ -678,7 +728,7 @@ def leafs(name, color):
 
 def materials():
     M = {}
-    M["stone"] = stone("stone", "#bd9f80")
+    M["stone"] = stone("stone", "#bd9f80", panels=0.2)
     M["stoneDark"] = stone("stoneDark", "#4b4744", joints=False, var=0.07)
     M["coreGrey"] = stone("coreGrey", "#8b8b8c", joints=False, var=0.06)
     M["spandrel"] = principled("spandrel", "#4f5458", 0.25, 0.3)
@@ -687,7 +737,7 @@ def materials():
     M["rail"] = principled("rail", "#b9b4ab", 0.3, 0.9)
     M["soffit"] = principled("soffit", "#d9b98a", 0.55)
     M["cream"] = principled("cream", "#e4d5bd", 0.6)
-    M["glass"] = coated_glass("glass", "#a4b9c4", 1.9, 0.24)
+    M["glass"] = coated_glass("glass", "#a4b9c4", 1.9, 0.15, tilt=1.1)
     M["glassRail"] = coated_glass("glassRail", "#d3e2e4", 1.55, 0.05)
     for k, c in zip(WALLS, ("#e8dcc8", "#d9cdbb", "#cfd2cf", "#e2cfae")):
         M[k] = principled(k, c, 0.8)
@@ -731,6 +781,7 @@ def weather(M):
         finish.drift(M[k], 0.06, 0.4)
         finish.occlude(M[k], 0.4, 0.5)
     finish.polish(M["spandrel"], 0.5, 0.06)
+    finish.polish(M["stoneDark"], 0.45, 0.22)
     for k in ("metal", "rail"):
         finish.smudge(M[k], 0.06, 2.0)
         finish.polish(M[k], 0.35, 0.12)
@@ -749,6 +800,40 @@ POWER = {
 }
 
 
+# What the clouds behind the camera shine with (see clouds), linear.
+CLOUDS = {"day": (2.0, 2.0, 2.05), "sunset": (2.7, 1.5, 1.12), "night": (0.085, 0.06, 0.075)}
+
+
+def clouds(scene, color, cover=0.5, turn=0.0):
+    """Clouds that only reflections see: the sky behind the camera, which the windows mirror, is
+    not empty. color: their light, linear."""
+    nt = scene.world.node_tree
+    N = nt.nodes.new
+    bg = next(n for n in nt.nodes if n.type == "BACKGROUND")
+    d = N("ShaderNodeTexCoord").outputs["Generated"]
+    sep = N("ShaderNodeSeparateXYZ")
+    nt.links.new(d, sep.inputs[0])
+    # A flat layer overhead, so they draw together towards the horizon.
+    far = finish.calc(nt, "ADD", finish.calc(nt, "MAXIMUM", sep.outputs[2], 0.0), 0.16)
+    sheet = N("ShaderNodeCombineXYZ")
+    nt.links.new(finish.calc(nt, "DIVIDE", sep.outputs[0], far), sheet.inputs[0])
+    nt.links.new(finish.calc(nt, "DIVIDE", sep.outputs[1], far), sheet.inputs[1])
+    mp = N("ShaderNodeMapping")
+    mp.inputs["Rotation"].default_value = (0, 0, math.radians(turn))
+    mp.inputs["Scale"].default_value = (0.9, 1.3, 1.0)
+    nt.links.new(sheet.outputs[0], mp.inputs["Vector"])
+    nz = N("ShaderNodeTexNoise")
+    nz.inputs["Scale"].default_value = 1.15
+    nz.inputs["Detail"].default_value = 4
+    nz.inputs["Roughness"].default_value = 0.5
+    nz.inputs["Distortion"].default_value = 0.35
+    nt.links.new(mp.outputs[0], nz.inputs["Vector"])
+    mask = finish.ranged(nt, nz.outputs[0], 0.66 - 0.3 * cover, 0.86 - 0.3 * cover, 0.0, 0.92)
+    mask = finish.calc(nt, "MULTIPLY", mask, finish.ranged(nt, sep.outputs[2], 0.0, 0.10, 0.0, 1.0))
+    mask = finish.calc(nt, "MULTIPLY", mask, N("ShaderNodeLightPath").outputs["Is Glossy Ray"])
+    nt.links.new(finish.blend(nt, finish.source(nt, bg.inputs["Color"]), tuple(color) + (1.0,), mask), bg.inputs["Color"])
+
+
 def lighting(scene, time, sun):
     """The sky and the sun. Bearings are measured from the way the camera looks, clockwise."""
     for k, em in LIGHTS.items():
@@ -764,10 +849,12 @@ def lighting(scene, time, sun):
 
     if time == "day":
         outside.world(scene, outside.DAY, 142.0 - 25.0, 0.95, (0.10, 0.12, 0.08))
+        clouds(scene, CLOUDS["day"], 0.5, 20)
         aim(112, 42, 8.5, (1.0, 0.91, 0.79), 1.1)
         scene.view_settings.exposure = 0.12
     elif time == "sunset":
         outside.world(scene, "qwantani_sunset_puresky_4k.hdr", 129.0, 0.5, (0.03, 0.035, 0.022))
+        clouds(scene, CLOUDS["sunset"], 0.55, 20)
         aim(99, 11, 2.6, (1.0, 0.64, 0.38), 1.8)
         scene.view_settings.exposure = 0.75
     else:
@@ -798,6 +885,7 @@ def lighting(scene, time, sun):
         nt.links.new(cr.outputs[0], bg.inputs[0])
         bg.inputs[1].default_value = 1.0
         nt.links.new(bg.outputs[0], out.inputs[0])
+        clouds(scene, CLOUDS["night"], 0.55, 20)
         aim(118, 38, 0.10, (0.62, 0.74, 1.0), 1.5)
         scene.view_settings.exposure = 1.9
 
@@ -885,7 +973,7 @@ def main():
     cy.caustics_reflective = cy.caustics_refractive = False
     cy.adaptive_threshold = 0.02 if draft else 0.01
     outside.look(scene)
-    finish.develop(scene, threshold=1.0, strength=0.09, size=0.45)
+    finish.develop(scene, threshold=1.0, strength=0.16, size=0.5)
     r = scene.render
     r.film_transparent = True
     r.resolution_x = int(round(SRC_W * scale))

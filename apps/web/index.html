@@ -9,6 +9,24 @@
     <meta name="robots" content="noindex, nofollow" />
     <meta name="description" content="Explore the towers, floors and homes of Aravali Crest, Gurugram, room by room." />
     <title>Realtors Group — Aravali Crest, Gurugram</title>
+    <script>
+      // The front page opens on a white door (features/tower/opening): no flash of the dark page before it.
+      if (location.pathname === '/') {
+        document.documentElement.classList.add('door');
+        for (const n of ['rose', 'lever']) {
+          const l = document.createElement('link');
+          Object.assign(l, { rel: 'preload', as: 'image', href: `/assets/opening/${n}.webp` });
+          document.head.append(l);
+        }
+      }
+    </script>
+    <style>
+      html.door,
+      html.door body,
+      html.door #root {
+        background: #f5f3ee !important;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

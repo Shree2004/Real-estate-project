@@ -29,6 +29,11 @@ TEXTURES = [
     "velour_velvet",
     "cotton_jersey",
     "marble_01",
+    # The amenity pictures (amenities.py).
+    "wood_floor_deck",
+    "leafy_grass",
+    "rubberized_track",
+    "granite_tile",
 ]
 TEX_MAPS = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}
 
@@ -54,6 +59,17 @@ MODELS = [
     "food_apple_01",
     "food_lime_01",
     "anthurium_botany_01",
+    # The amenity pictures (amenities.py).
+    "jacaranda_tree",
+    "pachira_aquatica_01",
+    "shrub_01",
+    "shrub_04",
+    "fern_02",
+    "calathea_orbifolia_01",
+    "modern_arm_chair_01",
+    "mid_century_lounge_chair",
+    "modern_ceiling_lamp_01",
+    "outdoor_table_chair_set_01",
 ]
 
 # The park seen from the low floors, and the late-afternoon sky (lighting every room, and seen

@@ -7,6 +7,7 @@ import { HeroStage, type HeroHandle } from './hero/HeroStage';
 import { LevelScale, type Levels } from './LevelScale';
 import { TowerSheet } from './TowerSheet';
 import { TowerArrow } from './TowerSwitcher';
+import { Opening, openingDue } from './opening/Opening';
 
 /** How much of the page the sheet takes on the left (px); on small screens it lies along the bottom. */
 function useSheetWidth() {
@@ -43,7 +44,11 @@ export function TowerPage() {
   const tower = project.towers.find((t) => t.id === views[viewIndex].towerId) ?? project.towers[0];
   const navigate = useNavigate();
   const location = useLocation();
-  const returnFrom = (location.state as { fromFloor?: number } | null)?.fromFloor;
+  /** The site was opened on this page: it starts at the door (opening/Opening.tsx). */
+  const [byDoor] = useState(openingDue);
+  const [atDoor, setAtDoor] = useState(byDoor);
+  const [loaded, setLoaded] = useState(false);
+  const returnFrom = byDoor ? undefined : (location.state as { fromFloor?: number } | null)?.fromFloor;
   const hovered = useViewer((s) => s.hoveredFloor);
   const setHovered = useViewer((s) => s.setHoveredFloor);
   const clearDetails = useViewer((s) => s.clearDetails);
@@ -69,6 +74,7 @@ export function TowerPage() {
     });
   }, [nextView, setParams, turning]);
 
+  const onReady = useCallback(() => setLoaded(true), []);
   const openFloor = useCallback((n: number) => stage.current?.zoomTo(n), []);
   const enterFloor = useCallback(
     (n: number) => {
@@ -79,12 +85,15 @@ export function TowerPage() {
   );
 
   // UI chrome steps aside while the camera flies in or out.
-  const chrome = `transition-opacity duration-500 ${zooming ? 'pointer-events-none opacity-0' : 'opacity-100'}`;
+  const chrome = `transition-opacity duration-500 ${zooming || atDoor ? 'pointer-events-none opacity-0' : 'opacity-100'}`;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-ink-900" style={{ '--sheet': `${sheet}px` } as CSSProperties}>
+      <Opening stage={stage} ready={loaded} onGo={() => stage.current?.open()} onArrive={() => setAtDoor(false)}>
       <HeroStage
         ref={stage}
+        behindDoor={atDoor}
+        onReady={onReady}
         project={project}
         tower={tower}
         time={time}
@@ -103,11 +112,12 @@ export function TowerPage() {
         onTowerClick={turnNext}
         onEmptyClick={clearDetails}
       />
+      </Opening>
 
       {/* Soft shade at the top keeps the links legible over a bright sky. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-ink-950/50 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-ink-950/50 to-transparent transition-opacity duration-500" style={{ opacity: atDoor ? 0 : 1 }} />
 
-      <TowerSheet project={project} tower={tower} view={viewIndex} onOpen={openFloor} away={zooming} />
+      <TowerSheet project={project} tower={tower} view={viewIndex} onOpen={openFloor} away={zooming || atDoor} />
 
       <div className={`pointer-events-none absolute inset-0 z-30 ${chrome}`}>
         {levels && (

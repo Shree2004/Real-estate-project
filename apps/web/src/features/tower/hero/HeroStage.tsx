@@ -31,6 +31,10 @@ export interface HeroHandle {
    * the active one there.
    */
   turn: (toView: number, onSwap: () => void) => void;
+  /** Where the tower in view stands on the stage (px), once known: for the opening's door tag. */
+  frame: () => { x: number; roof: number; foot: number; width: number } | null;
+  /** The door opens: the camera comes round to its place. */
+  open: () => void;
 }
 
 interface Props {
@@ -46,6 +50,10 @@ interface Props {
   onZoomEnd?: () => void;
   /** Start zoomed into this floor and pull back out (returning from the floor screen). */
   returnFrom?: number;
+  /** Seen on the door tag of the opening (opening/Opening.tsx): the camera waits until open(). */
+  behindDoor?: boolean;
+  /** The pictures are in (or have failed: then the stage says so). */
+  onReady?: () => void;
   /** Phones: space kept clear above the roof for the header and controls, px. */
   mobileTop?: number;
   /** Width the page's sheet covers on the left (px): the towers stand clear of it. 0 on phones, where it lies along the bottom. */
@@ -174,7 +182,7 @@ interface Flight {
 }
 
 export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
-  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, inset, compact, quiet = false, onLevels, views, viewIndex, onTowerClick, onEmptyClick },
+  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, behindDoor = false, onReady, mobileTop = 84, inset, compact, quiet = false, onLevels, views, viewIndex, onTowerClick, onEmptyClick },
   ref,
 ) {
   const assets = tower.elevation.assets;
@@ -195,8 +203,9 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     rootEl.current = node;
     if (!node) return;
     const measure = () => {
-      const r = node.getBoundingClientRect();
-      if (r.width && r.height) setSize((s) => (s.vw === r.width && s.vh === r.height ? s : { vw: r.width, vh: r.height }));
+      // (Its own size, whatever it is scaled to on the opening's tag.)
+      const [vw, vh] = [node.offsetWidth, node.offsetHeight];
+      if (vw && vh) setSize((s) => (s.vw === vw && s.vh === vh ? s : { vw, vh }));
     };
     measure();
     observer.current = new ResizeObserver(measure);
@@ -232,20 +241,13 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     [estate],
   );
 
-  // The height of each floor on the page, for the scale of levels: it stands by the page's words,
-  // or on the tower's far side when another tower is in between.
+  // The height of each floor on the page, for the scale of levels beside the page's words.
   const levels = useMemo<Levels | null>(() => {
     if (!estate || !ready || L.mobile) return null;
     const own = estate.towers[tower.id];
     const pose = restPose(L, pans[viewIndex]);
-    const right = towers.some((t) => t.id !== tower.id && extent(estate, t.id).centre < extent(estate, tower.id).centre);
-    const ends = Array.from({ length: own.floors }, (_, i) =>
-      see(estate, pose, right ? floorEnd(estate, own, i + 1) : toWorld(estate, own, own.left, own.setback, floorCentre(estate, own, i + 1)[2])),
-    );
-    const edge = Math.max(...ends.map((e) => e[0]));
-    // (On the right, clear of the arrow to the other tower.)
-    return { ys: ends.map((e) => e[1]), side: right ? 'right' : 'left', at: right ? Math.min(edge + 168, L.vw - 168) : inset };
-  }, [estate, ready, L, towers, tower.id, viewIndex, pans, restPose, inset]);
+    return { ys: Array.from({ length: own.floors }, (_, i) => see(estate, pose, toWorld(estate, own, own.left, own.setback, floorCentre(estate, own, i + 1)[2]))[1]), at: inset };
+  }, [estate, ready, L, tower.id, viewIndex, pans, restPose, inset]);
   useEffect(() => onLevels?.(levels), [levels, onLevels]);
 
   // ---------- animation state, driven by one rAF loop ----------
@@ -260,7 +262,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     clock: 0,
     pointer: [0, 0] as Point,
     smoothed: [0, 0] as Point,
-    intro: { t: 0, active: false },
+    intro: { t: 0, active: false, /** Waiting for the door to open. */ held: false },
     flight: null as Flight | null,
     turn: null as null | { t: number; dur: number; from: number; to: number; onSwap?: () => void },
     /** Lean-in on the hovered floor: scale, the stage point it is about, and how far the view is lifted (px). */
@@ -271,6 +273,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     /** The view as last drawn, for telling what is under the pointer. */
     pose: null as Pose | null,
   });
+  /** This stage came in by the door: no fade from dark. */
+  const doorRef = useRef(behindDoor);
   const state = useRef({ viewIndex, hovered, tower, shown });
   state.current = { viewIndex, hovered, tower, shown };
   moving.current = () => {
@@ -324,7 +328,24 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     },
     [ready, onHover, reduced, viewIndex],
   );
-  useImperativeHandle(ref, () => ({ zoomTo, turn }), [zoomTo, turn]);
+  const frame = useCallback(() => {
+    const lay = layoutRef.current;
+    if (!estate || !ready) return null;
+    const own = extent(estate, tower.id);
+    return {
+      x: lay.X0 + extent(estate, towers[0].id).centre * lay.F,
+      roof: lay.Y0 + own.roof * lay.F,
+      foot: lay.mobile ? lay.Y0 + lay.F - 74 : lay.vh,
+      width: own.width * lay.F,
+    };
+  }, [estate, ready, tower.id, towers]);
+  const open = useCallback(() => {
+    anim.current.intro.held = false;
+  }, []);
+  useImperativeHandle(ref, () => ({ zoomTo, turn, frame, open }), [zoomTo, turn, frame, open]);
+  useEffect(() => {
+    if (ready || error) onReady?.();
+  }, [ready, error, onReady]);
 
   // Intro, or pull back out of the floor we came from.
   const started = useRef(false);
@@ -340,9 +361,9 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       });
       setZooming(true);
     } else {
-      anim.current.intro = { t: 0, active: !reduced };
+      anim.current.intro = { t: 0, active: !reduced, held: behindDoor };
     }
-  }, [ready, returnFrom, fly, onHover, onZoomEnd, reduced]);
+  }, [ready, returnFrom, behindDoor, fly, onHover, onZoomEnd, reduced]);
 
   useEffect(() => {
     if (!ready || !estate) return;
@@ -352,11 +373,19 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     });
     let raf = 0;
     let last = performance.now();
+    let asked = '';
+    let woken = last;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
+      // (NavBar.tsx: a panel lies over all of it.)
+      if (document.documentElement.classList.contains('covered')) return;
       const a = anim.current;
       const lay = layoutRef.current;
       const st = state.current;
+      // Left alone, the view only drifts: thirty pictures a second are plenty, and the computer stays cool.
+      const ask = `${a.pointer} ${st.viewIndex} ${st.hovered} ${st.shown} ${lay.vw} ${lay.vh}`;
+      if (ask !== asked || a.turn || a.flight || a.intro.active) [asked, woken] = [ask, now];
+      if (now - woken > 1800 && now - last < 30) return;
       // A slow frame moves things on by one frame's worth, never by a jump.
       const dt = Math.min(0.04, Math.max(0, (now - last) / 1000));
       last = now;
@@ -406,9 +435,9 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       let q = 0;
       let cover = 0;
       if (a.intro.active) {
-        a.intro.t = Math.min(1, a.intro.t + dt / INTRO_S);
+        if (!a.intro.held) a.intro.t = Math.min(1, a.intro.t + dt / INTRO_S);
         q = Math.pow(1 - a.intro.t, 3);
-        cover = 1 - smooth(0, 0.3, a.intro.t);
+        cover = doorRef.current ? 0 : 1 - smooth(0, 0.3, a.intro.t);
         if (a.intro.t >= 1) a.intro.active = false;
       }
 
@@ -648,8 +677,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       ref={rootRef}
       role="img"
       aria-label={`${project.name}: ${tower.name}, ${tower.floors.length} floors`}
-      className="absolute inset-0 overflow-hidden bg-ink-900 select-none"
-      style={{ cursor: (hovered !== null || overBack) && !zooming && !turning ? 'pointer' : 'default' }}
+      className={`absolute inset-0 select-none ${behindDoor ? '' : 'overflow-hidden bg-ink-900'}`}
+      style={{ opacity: behindDoor ? 'var(--in)' : undefined, cursor: (hovered !== null || overBack) && !zooming && !turning ? 'pointer' : 'default' }}
       onPointerMove={onPointerMove}
       onPointerLeave={(e) => {
         if (e.pointerType !== 'mouse') return;
@@ -663,6 +692,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           <div ref={skyRef} className={moves}>
             <div className="absolute inset-0" style={skyFit()}>
               {pictures('sky', rectStyle(data.manifest.sky, L))}
+              {/* On the door tag there is more sky to see than the page has: it goes on, mirrored. */}
+              {behindDoor && <img src={`${assets}/sky-${shown}.webp`} alt="" draggable={false} style={{ ...rectStyle({ ...data.manifest.sky, y: data.manifest.sky.y - data.manifest.sky.h }, L), transform: 'scaleY(-1)' }} />}
             </div>
           </div>
           <div ref={shadeRef} className="pointer-events-none absolute inset-0 bg-[#060a14] opacity-0" />
@@ -709,9 +740,9 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
           <div className="grain pointer-events-none absolute inset-0 opacity-[0.06] mix-blend-overlay" />
         </>
       )}
-      <div ref={coverRef} className="pointer-events-none absolute inset-0 bg-ink-900" />
+      <div ref={coverRef} className="pointer-events-none absolute inset-0 bg-ink-900" style={{ opacity: doorRef.current ? 0 : undefined }} />
 
-      {!ready && (
+      {!ready && !behindDoor && (
         <div className="absolute inset-0 grid place-items-center" style={{ paddingLeft: inset }}>
           <div className="text-center">
             <Elevator play theme="dark" className="w-60" label={`${project.name} is loading`} style={{ '--hairline-plate': 'var(--color-ink-900)' } as CSSProperties} />

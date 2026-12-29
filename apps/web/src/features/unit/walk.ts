@@ -140,6 +140,8 @@ export interface DoorView {
   span: number;
   /** Which way to face on arriving (within the span): into the room, or for a passage, on into the home. */
   look: number;
+  /** In a passage: how open the view is facing a bearing (0–1). */
+  open?: (bearing: number) => number;
   /** How far the view reaches above and below eye level (radians). */
   lat: number;
   /** A room of a few steps across (toilets, utility, kitchen, foyer): seen wider, and nearly to your feet. */
@@ -289,6 +291,7 @@ export function doorViews(layout: UnitLayout): DoorView[] {
       }
     let yaw = yawAt(at);
     let look = yaw;
+    let open: DoorView['open'];
     if (PASSAGE.test(room.name)) {
       // A hall is for passing through: stand where its ways cross, with the most doorways in
       // sight, clear of the walls. Not at its edge, where arriving feels like leaving again.
@@ -321,6 +324,18 @@ export function doorViews(layout: UnitLayout): DoorView[] {
       }
       yaw = angleDiff(yaw, 0);
       look = yaw;
+      // Its longest run can be a slot between two walls. Landing here (not walking in), face the
+      // widest view instead when that shows a good deal more.
+      const wideOpen = (t: number) => {
+        let sum = 0;
+        for (let i = -8; i <= 8; i++) sum += 1 - Math.exp(-reach(at, t + (i / 8) * 0.7) / 5);
+        return sum / 17;
+      };
+      open = wideOpen;
+      const turns = Array.from({ length: 49 }, (_, i) => (i / 24 - 1) * (span / 2 - 0.9));
+      const most = Math.max(...turns.map((t) => wideOpen(yaw + t)));
+      // (Turned no further than it takes: beyond that is the way you came in.)
+      if (most > wideOpen(yaw) * 1.25) look = angleDiff(yaw + turns.filter((t) => wideOpen(yaw + t) > most * 0.95).sort((t, u) => Math.abs(t) - Math.abs(u))[0], 0);
     } else if (/foyer|lobby/i.test(room.name)) {
       // A foyer is best seen looking on through its widest open way into the home.
       const on = layout.openings
@@ -388,7 +403,7 @@ export function doorViews(layout: UnitLayout): DoorView[] {
         }
       yaw = look = sweep(at)[0];
     }
-    out[ri] = { from: p.from, via: p.via, at, yaw, span, look, lat, small };
+    out[ri] = { from: p.from, via: p.via, at, yaw, span, look, open, lat, small };
   });
   views.set(layout, out);
   return out;
@@ -409,6 +424,8 @@ export interface RoomShot {
   lat: number;
   /** Which way to face on arriving. */
   look: number;
+  /** In a passage: how open the view is facing a bearing (0–1). */
+  open?: (bearing: number) => number;
   /** A small room: shown wider, and looking a little further down. */
   small: boolean;
   /** The room you come in from (−1: the front door). */
@@ -435,6 +452,8 @@ export function roomShots(drawn: UnitLayout, set: string, mx: boolean, my: boole
     span: v.span,
     lat: v.lat,
     look: turn(v.look),
+    // (Turning is its own undoing, so this takes a bearing here back to the plan as drawn.)
+    open: v.open && ((b) => v.open!(turn(b))),
     small: v.small,
     from: v.from,
     flip: mx !== my,

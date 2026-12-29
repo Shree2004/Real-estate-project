@@ -453,11 +453,12 @@ export function planWalk(layout: UnitLayout, shots: RoomShot[], from: number, to
   const tEnd = heading(length);
   const lim = B.span / 2 - hfov / 2 - 0.12;
   const inB = (y: number) => Math.abs(angleDiff(y, B.yaw)) < lim;
-  // Into a hall you keep facing the way you walk; into a room you finish turned towards its
-  // best view, by no more than a glance aside.
+  // Into a hall you keep facing the way you walk, or turn on down it if that is up against a
+  // wall; into a room you finish turned towards its best view, by no more than a glance aside.
   const hall = PASSAGE.test(layout.rooms[to].name);
   const aside = angleDiff(B.look, tEnd);
-  const ahead = !inB(tEnd) ? B.look : hall ? tEnd : tEnd + Math.max(-1, Math.min(1, aside));
+  const walled = !!B.open && B.open(tEnd) < B.open(B.yaw) * 0.85;
+  const ahead = !inB(tEnd) ? B.look : hall ? (walled ? B.yaw : tEnd) : tEnd + Math.max(-1, Math.min(1, aside));
   // A doorway within about 100° of where you look: turn to it, then walk. One right behind
   // you: step back through it still facing the same way, if the next room's render reaches
   // that way and that is a fair view of it; otherwise turn as you walk.

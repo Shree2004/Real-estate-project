@@ -1,12 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { bounds, roomSize, type Pt, type UnitLayout } from '@re/shared';
+import { bounds, type Pt, type UnitLayout } from '@re/shared';
 import { useVisit } from '../../store/visit';
 import { ACT, QUIET } from '../../components/controls';
 import { LegalLine } from '../../components/Legal';
-import { PageBar } from '../../components/PageBar';
 import { useHome, useMedia } from './hooks';
+import { RoomCard } from './RoomCard';
 import { outsideView, roomShots, roomSlugs, spacesOf } from './walk';
 
 // three.js and the room renders only load once someone steps inside.
@@ -124,7 +124,6 @@ export function WalkPage() {
   if (!unit || !tower || !layout) return <Navigate to="/" replace />;
   if (index < 0) return <Navigate to={`/unit/${unit.id}?${query}`} replace />;
 
-  const room = spacesOf(layout)[index];
   const exit = () => navigate(`/unit/${unit.id}?${query}`);
   const share = async () => {
     try {
@@ -183,15 +182,9 @@ export function WalkPage() {
       {shade}
 
       <div className={`pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 ${phone ? 'p-3' : 'p-4'}`} style={{ paddingTop: phone ? 'max(0.75rem, env(safe-area-inset-top))' : undefined }}>
-        <PageBar
-          back={`Back to home ${unit.id} in 3D`}
-          onBack={exit}
-          title={room.name}
-          note={`Home ${unit.id}${phone ? '' : `, ${tower.name}, floor ${unit.floorNumber}`} · ${roomSize(room)}`}
-          className={`sheet-still pointer-events-auto ${phone ? 'flex-1' : 'pr-5'}`}
-        >
+        <RoomCard layout={layout} room={index} home={`Home ${unit.id}, ${tower.name}, floor ${unit.floorNumber}`} back={`Back to home ${unit.id} in 3D`} onBack={exit} onPick={jump} phone={phone}>
           {phone && visit}
-        </PageBar>
+        </RoomCard>
         {!phone && (
           <div className="sheet sheet-still pointer-events-auto flex shrink-0 items-center gap-1 rounded-[16px] p-2">
             <button type="button" onClick={share} className={QUIET}>

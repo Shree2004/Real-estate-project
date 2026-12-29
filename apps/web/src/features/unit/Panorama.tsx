@@ -4,6 +4,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Pt, UnitLayout } from '@re/shared';
 import { Projector, type Anchor } from './Projector';
+import { keepOnly, loadRender, moving } from './renders';
 import { buildHome3D, distanceMap, EYE, GLSL_SKY, planWalk, showLeaves, type Home3D, type Walk } from './stroll';
 import { angleDiff, bearing, exitsOf, sightOf, type Exit, type RoomShot } from './walk';
 
@@ -39,7 +40,7 @@ export interface PanoramaProps {
 }
 
 const still = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-/** How many of the next rooms' renders wait on the GPU (up to 75 MB each, and a hall can have eight rooms off it); the rest wait as files. */
+/** How many of the next rooms' renders wait on the graphics card (up to 75 MB each, and a hall can have eight rooms off it); the rest wait as files. */
 const AHEAD = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches ? 2 : 4;
 const rad = THREE.MathUtils.degToRad;
 const clamp = THREE.MathUtils.clamp;
@@ -54,75 +55,6 @@ const pitchIn = (shot: RoomShot | null | undefined) => (shot?.small ? -0.17 : PI
 const fovIn = (shot: RoomShot | null | undefined, base: number) => (shot?.small ? base + rad(11) : base);
 /** Doorway markers float about waist height (eye height is 5 ft). */
 const MARK_Y = -1.7;
-
-// ---------------------------------------------------------------- the renders
-
-const cache = new Map<string, Promise<THREE.Texture>>();
-
-/** Set by the scene: the hand is on the picture, or the camera is moving. */
-const moving = { until: 0 };
-const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-/** Renders fetched ahead of need go on the GPU one at a time, in a quiet moment, so looking round never stutters. */
-let line: Promise<unknown> = Promise.resolve();
-function inTurn<T>(job: () => Promise<T>): Promise<T> {
-  const p = line.then(async () => {
-    while (performance.now() < moving.until) await pause(120);
-    return job();
-  });
-  line = p.then(() => pause(60), () => {});
-  return p;
-}
-
-/** Fetched and unpacked off the main thread; upright and premultiplied, as WebGL wants it. */
-async function unpack(url: string): Promise<ImageBitmap> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${res.status} ${url}`);
-  return createImageBitmap(await res.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' });
-}
-
-/**
- * A render as a texture, drawn exactly as rendered (the shaders pass its colours straight out).
- * Transparent parts (the view through clear glass) are premultiplied, so they blend cleanly.
- */
-function loadRender(url: string, gl: THREE.WebGLRenderer, mips = true, ahead = false): Promise<THREE.Texture> {
-  let p = cache.get(url);
-  if (!p) {
-    const make = async () => {
-      const t = new THREE.Texture(await unpack(url));
-      t.colorSpace = THREE.NoColorSpace;
-      // (Turned and premultiplied already.)
-      t.flipY = false;
-      t.magFilter = THREE.LinearFilter;
-      t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-      t.generateMipmaps = mips;
-      t.anisotropy = gl.capabilities.getMaxAnisotropy();
-      t.wrapS = mips ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-      t.wrapT = THREE.ClampToEdgeWrapping;
-      // Upload now, so a walk never waits on it; the unpacked copy can go once it's there.
-      while (ahead && performance.now() < moving.until) await pause(120);
-      t.needsUpdate = true;
-      gl.initTexture(t);
-      return t;
-    };
-    p = ahead ? inTurn(make) : make();
-    cache.set(url, p);
-    p.catch(() => cache.delete(url));
-  }
-  return p;
-}
-
-/** Let go of renders no longer near (each is ~40 MB on the GPU). */
-function keepOnly(urls: Set<string>, keep: string) {
-  for (const [url, p] of cache)
-    if (!urls.has(url) && url !== keep) {
-      cache.delete(url);
-      void p.then((t) => {
-        t.dispose();
-        (t.image as ImageBitmap).close();
-      }).catch(() => {});
-    }
-}
 
 // ---------------------------------------------------------------- the view
 
@@ -507,7 +439,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     setFailed(false);
     const settle = () => {
       setShown(room);
-      const near = new Set([next.url, next.fill]);
+      const near = new Set([next.url, next.fill, outside]);
       const exits = exitsOf(layout, room, next.at).sort((p, q) => p.dist - q.dist);
       exits.forEach((e, i) => {
         const s = shots[e.to];
@@ -522,7 +454,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
           void fetch(s.url, { priority: 'low' }).then((r) => r.blob()).catch(() => {});
         }
       });
-      keepOnly(near, outside);
+      keepOnly(near, gl);
       for (const [r, m] of maps.current)
         if (r !== room) {
           m.dispose();
@@ -545,6 +477,8 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     const pending = Promise.all([loadRender(next.url, gl), loadRender(next.fill, gl, false).catch(() => null)]);
 
     if (first || still || a.room === room) {
+      // Built while the picture is on its way, rather than once you are looking round.
+      if (!still) setTimeout(() => !dead && ensureHome(), 0);
       Promise.all([pending, skyReady])
         .then(([[t, f]]) => {
           if (dead) return;
@@ -829,7 +763,7 @@ function Panorama(props: PanoramaProps) {
 
   return (
     <div className="relative size-full select-none">
-      <Canvas dpr={[1, 2]} camera={{ fov: 64, near: 0.03, far: 400, position: [0, 0, 0] }} gl={{ antialias: false }} style={{ opacity: ready ? 1 : 0, transition: 'opacity .6s ease' }}>
+      <Canvas dpr={[1, 2]} camera={{ fov: 64, near: 0.03, far: 400, position: [0, 0, 0] }} gl={{ antialias: false }} onCreated={({ gl }) => void (gl.debug.checkShaderErrors = import.meta.env.DEV)} style={{ opacity: ready ? 1 : 0, transition: 'opacity .6s ease' }}>
         <Scene
           {...props}
           base={base}

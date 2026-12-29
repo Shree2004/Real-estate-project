@@ -23,7 +23,7 @@ npm run dev        # http://localhost:5173
 
 Both towers are modelled in 3D from the developer's render (an artist's impression, noted in the page footer), rendered in Blender, and shown on their own solid shape in the browser, so the view can turn, lean and fly in with true depth and stay sharp. Three times of day: **Day** (about noon), **Sunset** (the default) and **Night**, with the homes lit.
 
-- **The towers:** `tools/render/tower.py` builds each tower from edges measured in the render (`TOWERS`), and writes the pictures, the trees and roof garden as separate cards, and `towers.json`: the camera, the storey height and every block of each tower as boxes. In the browser `scene.ts` is that geometry (which floor is under the pointer, where a floor sits) and `towerGL.ts` draws the pictures back onto it from any angle (WebGL 2). Without WebGL 2 the page shows the same pictures flat.
+- **The towers:** `tools/render/tower.py` builds each tower from edges measured in the render (`TOWERS`), and writes the pictures, the trees and roof garden as separate cards, and `towers.json`: the camera, the storey height and every block of each tower as boxes. In the browser `scene.ts` is that geometry (which floor is under the pointer, where a floor sits) and `towerGL.ts` draws the pictures back onto it from any angle (WebGL 2). Without WebGL 2 the page shows the same pictures flat. Every pane of glass leans a hair its own way and mirrors clouds only reflections see (`coated_glass`, `clouds`), and the stone is cut in panels, each with its own tone (`stone`).
 - **Layers** in `public/assets/hero/`, each for `day`, `sunset` and `night`:
   - `<tower>-<time>.webp`: the tower, full size, and `-s.webp` at half size, which loads first
   - `<tower>-grove-<time>.webp`, `<tower>-roof-<time>.webp`: the trees at its foot and on its roof
@@ -37,13 +37,42 @@ Both towers are modelled in 3D from the developer's render (an artist's impressi
   python apps/web/scripts/bake_hero.py
   ```
 
-  The towers take about 45 minutes on a laptop RTX 3050 (`--draft 1` for a quick look). `bake_hero.py` makes the sky and gardens from the render kept at `apps/web/.asset-src/hero/premium.webp`; by day the sky is the Poly Haven photograph that also lights the towers. Run `fetch_assets.py` (below) first; both scripts need Pillow and NumPy.
+  The towers take about 11 minutes on a laptop RTX 3050 (`--draft 1` for a quick look). `bake_hero.py` makes the sky and gardens from the render kept at `apps/web/.asset-src/hero/premium.webp`; by day the sky is the Poly Haven photograph that also lights the towers. Run `fetch_assets.py` (below) first; both scripts need Pillow and NumPy.
 - **The page** is the picture, the tower in view standing in the middle of it, with dark glass floating over it: a tall panel at the left (`TowerSheet.tsx`) that also holds the hours of the day, and a scale of levels (`LevelScale.tsx`) whose ticks are level with the real floors. In windows under 860 px high the panel closes up (`short:` in `index.css`); on phones it lies along the bottom.
 - **The other tower** is a touch out of focus, like the background of a photograph (`towerGL.ts: soft`; how much is `SOFT` in `HeroStage.tsx`). The focus passes over as the camera turns.
 - **The panel** sums up the tower by home type; pointing at a floor lists its homes with their prices, the open ones linking straight to the 3D home. It keeps the last floor hovered and goes back to the summary on a click off the building.
 - **Hover:** the camera follows the pointer a little and leans in (22%) on the hovered floor, whose band lights up round every face of the tower. The floor's card floats beside the tower, tied to its floor by a line (`FloorCard.tsx`); it steps round the tower arrow and drops the sizes where there is little room.
 - **Turning:** the arrow swings the camera round a little until Tower B is in the middle. There the arrow points back, and the same move runs in reverse to Tower A.
 - **Fly-in:** clicking a floor (or "See the floor plan") flies the camera in to that floor, turning to face it, then goes to `/floor/:n`. "Back" plays it in reverse.
+
+## The opening
+
+A fresh visit or a refresh of the front page starts at a white door with a brass handle and a tag hanging from it (`features/tower/opening/`). What the tag shows is the page itself, cut to the tag's outline (`tag.ts`), so when the handle is pressed the view goes straight through it and the page is simply there. It covers the loading; a click or a key hurries it. Coming back from a floor doesn't play it. The words are in `Opening.tsx`. The handle is rendered in Blender (`tools/render/handle.py`).
+
+## The panels: Residences, Location, Amenities
+
+In `components/panels/`:
+
+- **Residences**: tap a room on the plan to see inside it, then walk in. The pictures are taken in the walkthrough.
+- **Location**: a live map of the real roads round the site. Pick a place and the view turns towards it, the way there lights up and a car drives it. `area.ts` is the geometry, `areaGL.ts` draws it (WebGL 2), `AreaMap.tsx` moves it. Without WebGL 2 the list of places stays.
+- **Amenities**: a picture for each group of amenities, by its name (`/assets/amenities/<group>.webp`), and a sign for each amenity (`signs.tsx`).
+
+The pictures come from Blender and the walkthrough:
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup --python tools/render/amenities.py -- clubhouse
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup --python tools/render/handle.py
+python -P tools/render/publish_extras.py
+```
+
+`amenities.py` takes one or more of `clubhouse`, `wellness`, `outdoors`, `everyday` (`kit.py` holds what the scenes share). Run one at a time: two together fill a 4 GB graphics card.
+
+The map file is made by `python -P tools/map/build_map.py` from three answers of the [Overpass API](https://overpass-api.de), kept in `tools/map/cache/` (not committed). Ask again with `[out:json][timeout:120];(…);out geom;` and:
+
+- `r1.json`: `way["highway"~"^(motorway|trunk|primary|secondary|tertiary)(_link)?$"](28.36,76.98,28.585,77.20);`
+- `r3.json`: `way["highway"~"^(residential|unclassified|service|living_street)$"](28.392,77.045,28.425,77.09);` and, over the first area, `way["railway"~"^(subway|light_rail|rail)$"]`, `way["natural"~"^(water|wood)$"]`, `way["landuse"="forest"]`, `way["leisure"~"^(park|golf_course|nature_reserve)$"]`
+
+The site and the places are listed at the top of the script. Map data © OpenStreetMap contributors, under the [ODbL](https://www.openstreetmap.org/copyright): the credit on the map has to stay.
 
 ## Homes and floor plans
 
@@ -58,6 +87,7 @@ Both towers are modelled in 3D from the developer's render (an artist's impressi
 
 - **One room at a time, from its doorway.** Each room is a photoreal render taken from just inside the door you'd come in by on the way from the front door (`walk.ts: doorViews`), looking into the room. You can turn 340° in every room, all but a sliver of the doorway at your back, and look up and down; the view always stays inside the render (`Panorama.tsx`). Toilets, kitchens and utility rooms are too small to see from their doorway, so there you stand where most of the room is in sight, with a wider view that also tilts nearly from floor to ceiling (`walk.ts: SMALL`, `LAT`). Doors standing open in the room are swung right back in its render, so doorways show through to the next room.
 - **Walking.** Doorways in sight carry a marker; doorways round a corner, and the way back, sit at the side. Tap one and you walk there: the home is built in 3D from the same plan the renders come from, and each room's render is laid back onto it from the spot it was taken (`stroll.ts`), so you turn, walk through the doorway in true depth with a gentle step, and arrive exactly on the next room's render. Going back through a door behind you, you step back through it. The room tabs walk you there room by room; a room picked on the small plan takes you straight there. Mirrored homes (home 03) see the same renders flipped to match.
+- **No waiting on pictures.** A full room picture is about 55 MB unpacked. A worker unpacks it into strips (`unpack.worker.ts`) and they go to the graphics card a few to a frame (`renders.ts`): at once for the room being walked into, in quiet moments for the rooms next door, so walking and looking round don't stall.
 - **The view from your floor.** Clear windows are left transparent in the renders and filled by floor: the garden at tree height up to floor 5, then the front page's own forest, skyline and hills, further below from floor 20 (`walk.ts: outsideView`).
 - **No balcony walkthrough.** Balconies are seen through their glass doors but aren't places to stand.
 
@@ -99,7 +129,7 @@ Newsreader for headings, Albert Sans for everything else (`@fontsource-variable/
 
 ## Design tools
 
-- [Hairline](https://github.com/lucasmarkes/hairline) (MIT): the line drawings of the lift and the city blocks.
+- [Hairline](https://github.com/lucasmarkes/hairline) (MIT): the line drawing of the lift.
 - [Unslop](https://github.com/heydamir/unslop) (CC BY 4.0): the design method behind the pages, kept as a Claude Code skill in `.claude/skills/unslop`.
 
 ## Build status
