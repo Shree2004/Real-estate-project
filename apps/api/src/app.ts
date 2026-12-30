@@ -36,9 +36,11 @@ export async function buildApp(o: Options): Promise<FastifyInstance> {
   if (o.limit !== false)
     await app.register(limits, { max: 600, timeWindow: '1 minute', errorResponseBuilder: () => new Refusal(429, 'Too many tries. Please wait a few minutes', 'slow') });
 
-  app.setErrorHandler((e: Error & { statusCode?: number }, req, reply) => {
+  app.setErrorHandler((e: Error & { statusCode?: number; code?: string }, req, reply) => {
     if (e instanceof Refusal) return reply.status(e.status).send({ error: e.message, code: e.code, ...e.extra });
     if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: 'That request could not be read' });
+    // Postgres can't keep it: a character that isn't one, as some copied text has.
+    if (/^22[0-9A-Z]{3}$/.test(e.code ?? '')) return reply.status(400).send({ error: 'Something in there can’t be saved. If you pasted it, please type it instead', code: 'invalid' });
     // The address without its query, and no body: nothing personal goes into the logs.
     console.error(`${req.method} ${req.routeOptions.url ?? 'unknown'} failed:`, e.message, e.stack?.split('\n')[1]?.trim() ?? '');
     return reply.status(500).send({ error: 'Something went wrong on our side. Please try again' });

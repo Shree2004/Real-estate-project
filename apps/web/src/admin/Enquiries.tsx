@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { can, STAGES, type Change, type Enquiry, type EnquiryNote, type Stage } from '@re/shared';
 import { useMedia } from '../features/unit/hooks';
-import { ApiError, get, patch, post, wordsOf } from './api';
+import { get, inTurn, patch, post, saveOver, wordsOf } from './api';
 import { ago, changeWords, count, dayName, groups, plural, stageName, STAGE_TONE, STATUS, today, mid } from './format';
-import { draft, say, saveHome, useDesk } from './store';
+import { say, saveHome, useDesk } from './store';
 import { Button, Card, Dialog, Empty, Field, H2, Icon, IconAct, Input, linkButton, Page, Choice, rowButton, Dot, Search, Select, Tag, TextArea, Wrong } from './ui';
 
 interface Full {
@@ -21,7 +21,7 @@ const followWords = (e: Enquiry) => (e.followUp === today() ? 'Follow up today' 
 
 export function Enquiries() {
   const { id } = useParams();
-  const { me, team, fresh } = useDesk();
+  const { me, team, fresh, looked } = useDesk();
   const go = useNavigate();
   const [q, setQ] = useSearchParams();
   const [all, setAll] = useState<Enquiry[] | null>(null);
@@ -36,9 +36,9 @@ export function Enquiries() {
       },
       { replace: true },
     );
-  const load = useCallback(() => get<Enquiry[]>('/enquiries').then(setAll, (e) => setWrong(wordsOf(e))), []);
-  // Again when the count of new ones moves.
-  useEffect(() => void load(), [load, fresh]);
+  const load = useCallback(() => get<Enquiry[]>('/enquiries').then((l) => (setAll(l), setWrong('')), (e) => setWrong(wordsOf(e))), []);
+  // Again whenever the panel looks for news: others work on the same list.
+  useEffect(() => void load(), [load, looked]);
 
   const digits = find.replace(/\D/g, '');
   const rows = useMemo(
@@ -100,7 +100,7 @@ export function Enquiries() {
             </div>
             <div className={`xl:min-h-0 ${id ? 'grid max-xl:shrink-0 border-(--s-line) xl:grid-cols-[minmax(320px,400px)_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:border-t' : 'flex min-h-0 flex-col'}`}>
               <div className={`min-h-0 min-w-0 ${id ? 'scroll-sheet hidden overflow-y-auto xl:block' : 'flex flex-col'}`}>{view === 'visits' ? <Visits rows={rows} at={id} onOpen={open} narrow={!!id} /> : <List rows={rows} at={id} onOpen={open} narrow={!!id} />}</div>
-              {id && <Detail key={id} id={id} onClose={() => go({ pathname: '/admin/enquiries', search: q.toString() })} onChanged={changed} onErased={() => void load()} />}
+              {id && <Detail key={id} id={id} version={all?.find((e) => String(e.id) === id)?.version} onClose={() => go({ pathname: '/admin/enquiries', search: q.toString() })} onChanged={changed} onErased={() => void load()} />}
             </div>
           </Card>
         </>
@@ -237,7 +237,7 @@ function Visits({ rows, at, onOpen, narrow }: { rows: Enquiry[]; at?: string; on
   );
 }
 
-function Detail({ id, onClose, onChanged, onErased }: { id: string; onClose: () => void; onChanged: (e: Enquiry) => void; onErased: () => void }) {
+function Detail({ id, version, onClose, onChanged, onErased }: { id: string; /** As the list has it: a newer one means that someone else changed it. */ version?: number; onClose: () => void; onChanged: (e: Enquiry) => void; onErased: () => void }) {
   const { me, team, homes, types } = useDesk();
   const go = useNavigate();
   const [full, setFull] = useState<Full | null>(null);
@@ -245,8 +245,20 @@ function Detail({ id, onClose, onChanged, onErased }: { id: string; onClose: () 
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [erasing, setErasing] = useState(false);
-  const load = useCallback(() => get<Full>(`/enquiries/${id}`).then(setFull, (e) => setWrong(wordsOf(e))), [id]);
+  // The newest there is, for the next change to start from: an answer that comes late doesn't take it back.
+  const newest = useRef<Enquiry | null>(null);
+  const [refused, setRefused] = useState(0);
+  const take = (e: Enquiry) => {
+    if (newest.current && e.version < newest.current.version) return false;
+    newest.current = e;
+    setFull((f) => f && { ...f, enquiry: e });
+    return true;
+  };
+  const load = useCallback(() => get<Full>(`/enquiries/${id}`).then((f) => take(f.enquiry) && setFull(f), (e) => setWrong(wordsOf(e))), [id]);
   useEffect(() => void load(), [load]);
+  useEffect(() => {
+    if (version && newest.current && version > newest.current.version) void load();
+  }, [version, load]);
 
   if (!full)
     return (
@@ -261,22 +273,29 @@ function Detail({ id, onClose, onChanged, onErased }: { id: string; onClose: () 
   const change = async (changes: Changes) => {
     setWrong('');
     try {
-      const next = await patch<Enquiry>(`/enquiries/${e.id}`, { version: e.version, changes });
-      setFull({ ...full, enquiry: next });
-      onChanged(next);
+      onChanged(
+        await saveOver<Enquiry>(changes, {
+          newest: () => newest.current!,
+          send: (version) => patch(`/enquiries/${e.id}`, { version, changes }),
+          theirs: (d) => d.enquiry,
+          take,
+        }),
+      );
       void load();
     } catch (x) {
-      if (x instanceof ApiError && x.data.enquiry) setFull({ ...full, enquiry: x.data.enquiry as Enquiry });
       setWrong(wordsOf(x));
+      // The fields go back to what is stored.
+      setRefused((n) => n + 1);
     }
   };
   const write = async (kind: 'note' | 'call') => {
     setBusy(true);
     setWrong('');
     try {
-      const r = await post<{ note: EnquiryNote; enquiry: Enquiry }>(`/enquiries/${e.id}/notes`, { kind, body: note });
+      const r = await inTurn(() => post<{ note: EnquiryNote; enquiry: Enquiry }>(`/enquiries/${e.id}/notes`, { kind, body: note }));
       setNote('');
-      setFull({ ...full, enquiry: r.enquiry, notes: [r.note, ...full.notes] });
+      setFull((f) => f && { ...f, notes: [r.note, ...f.notes] });
+      take(r.enquiry);
       onChanged(r.enquiry);
       void load();
     } catch (x) {
@@ -288,7 +307,6 @@ function Detail({ id, onClose, onChanged, onErased }: { id: string; onClose: () 
   const sell = async () => {
     try {
       await saveHome(home!.id, { status: 'sold', statusNote: e.name });
-      draft(home!.id, null);
       say(`Home ${home!.id} is sold`);
     } catch (x) {
       say(wordsOf(x), { bad: true });
@@ -369,15 +387,15 @@ function Detail({ id, onClose, onChanged, onErased }: { id: string; onClose: () 
             </Select>
           )}
         </Field>
-        <Field label="Follow up on">{(f) => <Input id={f} type="date" key={e.followUp} defaultValue={e.followUp ?? ''} onBlur={(x) => x.target.value !== (e.followUp ?? '') && void change({ followUp: x.target.value || null })} />}</Field>
-        <Field label="Visit on">{(f) => <Input id={f} type="date" key={e.visitDay} defaultValue={e.visitDay ?? ''} onBlur={(x) => x.target.value !== (e.visitDay ?? '') && void change({ visitDay: x.target.value || null })} />}</Field>
-        <Field label="At">{(f) => <Input id={f} type="time" key={e.visitTime} defaultValue={e.visitTime ?? ''} onBlur={(x) => x.target.value !== (e.visitTime ?? '') && void change({ visitTime: x.target.value || null })} />}</Field>
+        <Field label="Follow up on">{(f) => <Input id={f} type="date" key={`${e.followUp} ${refused}`} defaultValue={e.followUp ?? ''} onBlur={(x) => x.target.value !== (e.followUp ?? '') && void change({ followUp: x.target.value || null })} />}</Field>
+        <Field label="Visit on">{(f) => <Input id={f} type="date" key={`${e.visitDay} ${refused}`} defaultValue={e.visitDay ?? ''} onBlur={(x) => x.target.value !== (e.visitDay ?? '') && void change({ visitDay: x.target.value || null })} />}</Field>
+        <Field label="At">{(f) => <Input id={f} type="time" key={`${e.visitTime} ${refused}`} defaultValue={e.visitTime ?? ''} onBlur={(x) => x.target.value !== (e.visitTime ?? '') && void change({ visitTime: x.target.value || null })} />}</Field>
         <Field label="Home">
           {(f) => (
             <span className="flex gap-1">
               <Input
                 id={f}
-                key={e.unitId}
+                key={`${e.unitId} ${refused}`}
                 defaultValue={e.unitId ?? ''}
                 placeholder="None in particular"
                 list="desk-homes"

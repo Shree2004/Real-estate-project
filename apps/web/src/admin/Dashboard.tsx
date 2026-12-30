@@ -5,7 +5,7 @@ import { get, wordsOf } from './api';
 import { Note } from './Facade';
 import { ago, changeWords, count, dayName, plural, STATUS, STATUSES, mid } from './format';
 import { useDesk } from './store';
-import { Card, Empty, Face, H2, Page, StatusWord, Wrong } from './ui';
+import { Button, Card, Empty, Face, H2, Page, StatusWord, Wrong } from './ui';
 
 interface Sums {
   today: string;
@@ -153,8 +153,9 @@ export function Dashboard() {
   const { homes, me, fresh } = useDesk();
   const [sums, setSums] = useState<Sums | null>(null);
   const [wrong, setWrong] = useState('');
+  const [allDue, setAllDue] = useState(false);
   useEffect(() => {
-    get<Sums>('/dashboard').then(setSums, (e) => setWrong(wordsOf(e)));
+    get<Sums>('/dashboard').then((s) => (setSums(s), setWrong('')), (e) => setWrong(wordsOf(e)));
   }, [homes, fresh]);
 
   const by = useMemo(() => Object.fromEntries(STATUSES.map((s) => [s, homes.filter((h) => h.status === s)])), [homes]);
@@ -212,7 +213,7 @@ export function Dashboard() {
             </div>
             {sums?.due.length ? (
               <ul className="mt-3 pb-3">
-                {sums.due.slice(0, 5).map((e) => (
+                {sums.due.slice(0, allDue ? undefined : 5).map((e) => (
                   <li key={e.id}>
                     <Link to={`/admin/enquiries/${e.id}`} className="flex items-center gap-3 px-5 py-2.5 transition-colors duration-150 hover:bg-[#f8f9fa] md:px-6">
                       <Face name={e.name ?? '–'} />
@@ -223,6 +224,13 @@ export function Dashboard() {
                     </Link>
                   </li>
                 ))}
+                {sums.due.length > 5 && (
+                  <li className="px-5 pt-2 pb-2 md:px-6">
+                    <Button className="w-full" onClick={() => setAllDue(!allDue)}>
+                      {allDue ? 'Show the first 5' : `Show all ${sums.due.length}`}
+                    </Button>
+                  </li>
+                )}
               </ul>
             ) : (
               <Empty title="Nobody is waiting">{all ? 'Every enquiry has been called, and no visit or follow-up is due' : 'When someone books a visit on the site, they appear here until you call them'}</Empty>

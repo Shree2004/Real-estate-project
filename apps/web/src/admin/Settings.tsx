@@ -1,31 +1,37 @@
 import { useState } from 'react';
-import { ApiError, patch, wordsOf } from './api';
-import { plural } from './format';
+import { ApiError, patch, saveOver, wordsOf } from './api';
+import { meanwhileWords, plural } from './format';
 import { say, useDesk, type Details } from './store';
+import { meanwhile, typed, without, type Typed } from './typing';
 import { Button, Card, Check, Field, H2, IconAct, Input, Num, Page, SaveBar, TextArea } from './ui';
 
 type Changes = Partial<Omit<Details, 'version'>>;
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function Settings() {
   const stored = useDesk((s) => s.details)!;
-  const [draft, setDraft] = useState<Changes>({});
+  const [mine, setMine] = useState<Typed<Details>>();
+  const draft: Changes = mine?.changes ?? {};
+  const theirs = meanwhile(stored, mine);
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState<{ field?: string; text: string } | null>(null);
   const now = { ...stored, ...draft };
   const put = (c: Changes) => {
-    setDraft((d) => Object.fromEntries(Object.entries({ ...d, ...c }).filter(([k, v]) => !same(v, stored[k as keyof Details]))));
+    setMine((old) => typed(stored, old, c));
     setWrong(null);
   };
   const save = async () => {
     setBusy(true);
     try {
-      useDesk.setState({ details: await patch<Details>('/details', { version: stored.version, changes: draft }) });
-      setDraft({});
+      const details = await saveOver<Details>(draft, {
+        newest: () => useDesk.getState().details!,
+        send: (version) => patch('/details', { version, changes: draft }),
+        theirs: (d) => d.details,
+        take: (details) => useDesk.setState({ details }),
+      });
+      setMine((old) => without(details, old, draft));
       say('Settings saved. The site shows them now');
     } catch (e) {
-      if (e instanceof ApiError && e.data.details) useDesk.setState({ details: e.data.details as Details });
-      setWrong({ text: wordsOf(e), field: e instanceof ApiError ? e.field?.replace(/^changes\./, '').split('.')[0] : undefined });
+      setWrong(e instanceof ApiError && e.overlap ? null : { text: wordsOf(e), field: e instanceof ApiError ? e.field?.replace(/^changes\./, '').split('.')[0] : undefined });
     } finally {
       setBusy(false);
     }
@@ -47,7 +53,7 @@ export function Settings() {
             {Line('name', 'Name')}
             {Line('wordmark', 'Developer', 'Shown at the top of the site')}
             {Line('city', 'City')}
-            {Line('tagline', 'Tagline')}
+            {Line('tagline', 'Tagline', 'In the title of the browser tab')}
             {Line('address', 'Address', undefined, 'sm:col-span-2')}
           </div>
           <div className="mt-6 border-t border-(--s-line) pt-5">
@@ -110,8 +116,8 @@ export function Settings() {
           </Button>
         </Card>
       </div>
-      <SaveBar show={changed > 0} busy={busy} wrong={wrong?.text} onSave={() => void save()} onDrop={() => (setDraft({}), setWrong(null))}>
-        {plural(changed, 'change')} not saved yet
+      <SaveBar show={changed > 0} busy={busy} wrong={wrong?.text} onSave={() => void save()} onDrop={() => (setMine(undefined), setWrong(null))}>
+        {theirs ? <span className="text-(--s-bad)">{meanwhileWords(theirs)}</span> : `${plural(changed, 'change')} not saved yet`}
       </SaveBar>
     </Page>
   );

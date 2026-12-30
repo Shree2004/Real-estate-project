@@ -18,7 +18,7 @@ export function People() {
   const [wrong, setWrong] = useState('');
   const [inviting, setInviting] = useState(false);
   const [link, setLink] = useState<{ person: Person; link: string } | null>(null);
-  const [asking, setAsking] = useState<{ title: string; text: string; act: string; bad?: boolean; go: () => Promise<unknown> } | null>(null);
+  const [asking, setAsking] = useState<{ title: string; text: string; act: string; bad?: boolean; said?: string; go: () => Promise<unknown> } | null>(null);
   const load = useCallback(() => get<Person[]>('/people').then(setPeople, (e) => setWrong(wordsOf(e))), []);
   useEffect(() => void load(), [load]);
   const after = async (work: Promise<unknown>, said?: string) => {
@@ -60,7 +60,10 @@ export function People() {
                     {!p.active ? 'Switched off' : !p.joined ? 'Invited, has not chosen a password yet' : `${p.lastLogin ? `Last here ${mid(ago(p.lastLogin))}` : 'Not here yet'}${p.code ? ', with phone code' : ''}`}
                   </p>
                 </div>
-                <Select aria-label={`Role of ${p.name}`} className="!w-[130px]" value={p.role} disabled={p.id === me.id || !p.active} onChange={(e) => void after(patch(`/people/${p.id}`, { role: e.target.value }), `${p.name} is now ${ROLE_NAME[e.target.value as Role]}`)}>
+                <Select aria-label={`Role of ${p.name}`} className="!w-[130px]" value={p.role} disabled={p.id === me.id || !p.active} onChange={(e) => {
+                    const role = e.target.value as Role;
+                    setAsking({ title: `${p.name} as ${ROLE_NAME[role]}?`, text: `${WHAT[role]}. If they are logged in, they have to log in again.`, act: `Make them ${ROLE_NAME[role]}`, said: `${p.name} is now ${ROLE_NAME[role]}`, go: () => patch(`/people/${p.id}`, { role }) });
+                  }}>
                   {ROLES.map((r) => (
                     <option key={r} value={r}>
                       {ROLE_NAME[r]}
@@ -147,7 +150,7 @@ export function People() {
               kind={asking.bad ? 'bad' : 'act'}
               onClick={() => {
                 setAsking(null);
-                void after(asking.go());
+                void after(asking.go(), asking.said);
               }}
             >
               {asking.act}

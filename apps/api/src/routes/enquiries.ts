@@ -32,7 +32,7 @@ const Changes = z
     visitDay: day.nullable(),
     visitTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Please give a time').nullable(),
     followUp: day.nullable(),
-    unitId: z.string().max(20).nullable(),
+    unitId: z.string().trim().max(20).transform((s) => s || null).nullable(),
   })
   .partial();
 

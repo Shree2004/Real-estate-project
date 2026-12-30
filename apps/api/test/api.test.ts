@@ -217,6 +217,22 @@ describe('homes', () => {
     assert.equal((await manager.post('/admin/homes/many', { items })).body.length, 2);
     assert.equal((await home('502')).price, b.price + 100000);
   });
+  test('one wrong home among many is named', async () => {
+    const [a, b] = [await home('501'), await home('502')];
+    const r = await manager.post('/admin/homes/many', { items: [{ id: a.id, version: a.version, changes: { price: a.price + 1000 } }, { id: b.id, version: b.version, changes: { price: 0 } }] });
+    assert.deepEqual([r.status, r.body.error], [400, 'Home 502: Please enter a price']);
+    assert.equal((await home('501')).price, a.price);
+  });
+  test('what a database cannot keep is refused in words, not with a failure', async () => {
+    const h = await home('503');
+    for (const changes of [{ notes: 'a\u0000b' }, { furnishing: '\ud800' }, { possession: '0020-01-05' }, { possession: '0000-01-01' }]) {
+      const r = await owner.patch('/admin/homes/503', { version: h.version, changes });
+      assert.equal(r.status, 400, JSON.stringify(changes));
+      assert.match(r.body.error, /can’t be saved|check the year/);
+    }
+    assert.equal((await buyer.post('/public/enquiries', visit({ name: 'a\u0000b' }))).status, 400);
+    assert.equal((await home('503')).version, h.version);
+  });
   test('a type’s area reaches its homes on the site, except where a home has its own', async () => {
     const type = (await owner.get('/admin/types')).body.find((t: { id: string }) => t.id === 'ut-3bhk');
     assert.equal((await sales.patch('/admin/types/ut-3bhk', { version: type.version, changes: { carpetArea: 1100 } })).status, 403);
@@ -294,6 +310,13 @@ describe('enquiries', () => {
     assert.equal((await sales.post(`/admin/enquiries/${asha.id}/notes`, { kind: 'note', body: 'x' })).status, 404);
     assert.equal((await sales.get(`/admin/enquiries/${asha2.id}`)).body.others.length, 0);
     assert.equal((await list(manager)).length, 3);
+  });
+  test('a home taken off an enquiry leaves none, and a half-typed year is refused', async () => {
+    const e = (await list(owner)).find((x) => x.name === 'Asha Test')!;
+    const off = await owner.patch(`/admin/enquiries/${e.id}`, { version: e.version, changes: { unitId: ' ' } });
+    assert.deepEqual([off.status, off.body.unitId], [200, null]);
+    assert.equal((await owner.patch(`/admin/enquiries/${e.id}`, { version: off.body.version, changes: { followUp: '0020-01-05' } })).body.error, 'Please check the year');
+    assert.equal((await owner.patch(`/admin/enquiries/${e.id}`, { version: off.body.version, changes: { unitId: '2801' } })).body.unitId, '2801');
   });
   test('a call moves a new enquiry on', async () => {
     const e = (await list(sales)).find((x) => x.stage === 'new')!;

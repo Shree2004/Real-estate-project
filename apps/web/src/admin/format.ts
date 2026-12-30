@@ -18,9 +18,9 @@ export const rupees = (n: number) => `₹${inr.format(n)}`;
 export const count = (n: number) => inr.format(n);
 export const plural = (n: number, one: string, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 
-/** "1,75,00,000", "1.75 cr", "98 lakh" or "17500000" → rupees; null when it is none of these. */
+/** "1,75,00,000", "₹1,75,00,000/-", "1.75 cr", "98 lakh" or "17500000" → rupees; null when it is none of these. */
 export function readRupees(text: string): number | null {
-  const m = /^₹?\s*([\d,]*\.?\d+)\s*(cr|crore|crores|l|lac|lakh|lakhs)?\.?$/i.exec(text.trim());
+  const m = /^(?:₹|rs\.?|inr)?\s*([\d,]*\.?\d+)\s*(cr|crore|crores|l|lac|lakh|lakhs)?\.?(?:\s*\/-)?$/i.exec(text.trim());
   if (!m) return null;
   const n = Number(m[1].replaceAll(',', '')) * (m[2] ? (m[2].toLowerCase().startsWith('c') ? 1e7 : 1e5) : 1);
   return Number.isFinite(n) ? Math.round(n) : null;
@@ -117,6 +117,9 @@ const FIELD: Record<string, [string, (v: unknown) => string]> = {
 };
 /** Changed as a whole: what they say is too long for a line, or private. */
 const WHOLE: Record<string, string> = { rooms: 'Room sizes', statusNote: 'Note on the status', notes: 'Notes', nearby: 'Places nearby', amenities: 'Amenities' };
+
+/** What someone else saved in the places being typed in. */
+export const meanwhileWords = (theirs: object) => `Saved in the meantime: ${changeWords({ before: null, after: theirs as Record<string, unknown> }).join(', ')}. Save puts yours in its place, Discard keeps that one`;
 
 export function changeWords(c: Pick<Change, 'before' | 'after'>): string[] {
   const { before, after } = c;

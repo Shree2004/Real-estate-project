@@ -183,21 +183,44 @@ function useRead<T>(value: T, show: (v: T) => string, read: (t: string) => T | u
 }
 
 type Plain = Omit<ComponentProps<'input'>, 'value' | 'onChange'>;
+/** A field whose text has to mean something: if it doesn't, what to write is said under it. */
+const Told = ({ bad, how, children }: { bad: boolean; how: string; children: ReactNode }) => (
+  <span className="block min-w-0">
+    {children}
+    {bad && (
+      <span role="alert" className="mt-1 block text-[13px] leading-5 text-(--s-bad)">
+        {how}
+      </span>
+    )}
+  </span>
+);
 
 /** Rupees: "1.75 cr", "98 lakh" and full numbers all do. */
 export function Money({ value, onChange, className = '', ...rest }: { value: number; onChange: (v: number) => void } & Plain) {
   const { bad, props } = useRead(value, rupees, (t) => readRupees(t || '0') ?? undefined, onChange);
-  return <input {...rest} {...props} inputMode="text" autoComplete="off" title={bad ? 'Write an amount, such as 1,75,00,000 or 1.75 cr' : undefined} className={`${INPUT} tabular-nums ${className}`} />;
+  return (
+    <Told bad={bad} how="Write it as 1,75,00,000 or 1.75 cr">
+      <input {...rest} {...props} inputMode="text" autoComplete="off" className={`${INPUT} tabular-nums ${className}`} />
+    </Told>
+  );
 }
 /** A whole or decimal number; empty is null, where that is allowed. */
 export function Num({ value, onChange, empty = true, decimals = false, className = '', ...rest }: { value: number | null; onChange: (v: number | null) => void; empty?: boolean; decimals?: boolean } & Plain) {
-  const { props } = useRead(value, (v) => (v === null ? '' : String(v)), (t) => (t.trim() === '' ? (empty ? null : undefined) : (decimals ? /^\d+(\.\d{1,2})?$/ : /^\d+$/).test(t.trim().replaceAll(',', '')) ? Number(t.replaceAll(',', '')) : undefined), onChange);
-  return <input {...rest} {...props} inputMode={decimals ? 'decimal' : 'numeric'} autoComplete="off" className={`${INPUT} tabular-nums ${className}`} />;
+  const { bad, props } = useRead(value, (v) => (v === null ? '' : String(v)), (t) => (t.trim() === '' ? (empty ? null : undefined) : (decimals ? /^\d+(\.\d{1,2})?$/ : /^\d+$/).test(t.trim().replaceAll(',', '')) ? Number(t.replaceAll(',', '')) : undefined), onChange);
+  return (
+    <Told bad={bad} how={decimals ? 'A number, such as 2.5' : 'A whole number'}>
+      <input {...rest} {...props} inputMode={decimals ? 'decimal' : 'numeric'} autoComplete="off" className={`${INPUT} tabular-nums ${className}`} />
+    </Told>
+  );
 }
 /** Feet and inches; empty follows what is drawn. */
 export function Feet({ value, onChange, className = '', ...rest }: { value: number | null; onChange: (v: number | null) => void } & Plain) {
-  const { props } = useRead(value, (v) => (v === null ? '' : feet(v)), (t) => (t.trim() === '' ? null : (readFeet(t) ?? undefined)), onChange);
-  return <input {...rest} {...props} autoComplete="off" className={`${INPUT} tabular-nums ${className}`} />;
+  const { bad, props } = useRead(value, (v) => (v === null ? '' : feet(v)), (t) => (t.trim() === '' ? null : (readFeet(t) ?? undefined)), onChange);
+  return (
+    <Told bad={bad} how="Such as 13 6">
+      <input {...rest} {...props} autoComplete="off" className={`${INPUT} tabular-nums ${className}`} />
+    </Told>
+  );
 }
 
 /** What a search looks for. */

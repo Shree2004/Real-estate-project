@@ -52,7 +52,10 @@ export function parse<T extends z.ZodType>(schema: T, input: unknown): z.output<
   const r = schema.safeParse(input ?? {});
   if (r.success) return r.data;
   const first = r.error.issues[0];
-  throw new Refusal(400, first.message, 'invalid', { field: first.path.join('.') });
+  // In a list of homes, which one it is about.
+  const [list, n] = first.path;
+  const of = list === 'items' && typeof n === 'number' ? (input as { items: { id?: unknown }[] }).items[n]?.id : undefined;
+  throw new Refusal(400, typeof of === 'string' ? `Home ${of}: ${first.message}` : first.message, 'invalid', { field: first.path.join('.') });
 }
 
 export const who = (req: FastifyRequest): Me => {
@@ -66,7 +69,12 @@ export const demand = (me: Me, action: Action) => {
 /** Today in India, YYYY-MM-DD. */
 export const dayOf = (ms: number) => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10);
 
-export const day = z.string().regex(/^\d{4}-\d\d-\d\d$/, 'Please give a date').refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), 'That date does not exist');
+export const day = z
+  .string()
+  .regex(/^\d{4}-\d\d-\d\d$/, 'Please give a date')
+  .refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), 'That date does not exist')
+  // Half a year typed (0020) is a date too, but nobody's.
+  .refine((d) => d >= '2000' && d < '2100', 'Please check the year');
 
 // ---------------------------------------------------------------- rows
 

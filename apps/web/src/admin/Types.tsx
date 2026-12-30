@@ -1,23 +1,27 @@
 import { useState } from 'react';
 import { can, type AdminType } from '@re/shared';
-import { ApiError, patch, wordsOf } from './api';
-import { plural } from './format';
+import { ApiError, patch, saveOver, wordsOf } from './api';
+import { meanwhileWords, plural } from './format';
 import { RoomTable } from './Home';
 import { say, useDesk } from './store';
+import { meanwhile, typed, without, type Typed } from './typing';
 import { Card, Field, Input, Num, Page, SaveBar } from './ui';
 
 type Changes = Partial<Omit<AdminType, 'id' | 'version'>>;
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function Types() {
   const { types, homes, me } = useDesk();
   const edit = can(me!.role, 'homes.edit');
-  const [drafts, setDrafts] = useState<Record<string, Changes>>({});
+  const [drafts, setDrafts] = useState<Record<string, Typed<AdminType>>>({});
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState('');
+  const keep = (id: string, next: (old?: Typed<AdminType>) => Typed<AdminType> | undefined) =>
+    setDrafts(({ [id]: old, ...rest }) => {
+      const now = next(old);
+      return now ? { ...rest, [id]: now } : rest;
+    });
   const put = (t: AdminType, c: Changes) => {
-    const next = Object.fromEntries(Object.entries({ ...drafts[t.id], ...c }).filter(([k, v]) => !same(v, t[k as keyof AdminType])));
-    setDrafts(({ [t.id]: _old, ...rest }) => (Object.keys(next).length ? { ...rest, [t.id]: next } : rest));
+    keep(t.id, (old) => typed(t, old, c));
     setWrong('');
   };
   const store = (t: AdminType) => useDesk.setState((s) => ({ types: s.types.map((x) => (x.id === t.id ? t : x)) }));
@@ -25,24 +29,30 @@ export function Types() {
     setBusy(true);
     try {
       for (const t of types.filter((x) => drafts[x.id])) {
-        store(await patch<AdminType>(`/types/${t.id}`, { version: t.version, changes: drafts[t.id] }));
-        setDrafts(({ [t.id]: _done, ...rest }) => rest);
+        const { changes } = drafts[t.id];
+        const next = await saveOver<AdminType>(changes, {
+          newest: () => useDesk.getState().types.find((x) => x.id === t.id)!,
+          send: (version) => patch(`/types/${t.id}`, { version, changes }),
+          theirs: (d) => d.type,
+          take: store,
+        });
+        keep(t.id, (old) => without(next, old, changes));
       }
       say('Home types saved');
     } catch (e) {
-      if (e instanceof ApiError && e.data.type) store(e.data.type as AdminType);
-      setWrong(wordsOf(e));
+      setWrong(e instanceof ApiError && e.overlap ? '' : wordsOf(e));
     } finally {
       setBusy(false);
     }
   };
   const waiting = types.filter((t) => drafts[t.id]);
+  const theirs = waiting.map((t) => meanwhile(t, drafts[t.id])).find(Boolean);
   return (
     <Page title="Home types" note="Change something here and every home of that type follows, except where a home has its own">
       <div className="grid gap-4 xl:grid-cols-2">
         {types.map((t) => {
-          const now = { ...t, ...drafts[t.id] };
-          const is = (k: keyof Changes) => k in (drafts[t.id] ?? {});
+          const now = { ...t, ...drafts[t.id]?.changes };
+          const is = (k: keyof Changes) => k in (drafts[t.id]?.changes ?? {});
           const all = homes.filter((h) => h.unitTypeId === t.id);
           const own = all.filter((h) => h.carpetArea !== null).length;
           return (
@@ -74,7 +84,7 @@ export function Types() {
         })}
       </div>
       <SaveBar show={waiting.length > 0} busy={busy} wrong={wrong} onSave={() => void save()} onDrop={() => (setDrafts({}), setWrong(''))}>
-        Changes to {waiting.map((t) => t.name).join(' and ')} not saved yet
+        {theirs ? <span className="text-(--s-bad)">{meanwhileWords(theirs)}</span> : `Changes to ${waiting.map((t) => t.name).join(' and ')} not saved yet`}
       </SaveBar>
     </Page>
   );

@@ -109,7 +109,8 @@ export function homeRoutes(app: FastifyInstance, { db, now }: Tools) {
     return db.tx(async (t) => {
       const clash: AdminHome[] = [];
       const done: AdminHome[] = [];
-      for (const i of items) {
+      // Always in the same order, so that two people saving many at once never wait for each other.
+      for (const i of items.sort((a, b) => (a.id < b.id ? -1 : 1))) {
         try {
           done.push(await save(t, me, i.id, i.version, i.changes));
         } catch (e) {

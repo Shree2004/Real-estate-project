@@ -4,9 +4,10 @@ import { kingHeights, can, formatINR, type AdminHome } from '@re/shared';
 import { PlanArt, PlanOverlay } from '../features/floor/FloorPlan';
 import { drawingFor } from '../features/floor/plans';
 import { wordsOf } from './api';
-import { count, plural, rupees } from './format';
+import { count, meanwhileWords, plural, rupees } from './format';
 import { StatusPick } from './Homes';
 import { draft, say, saveHome, useDesk } from './store';
+import { meanwhile } from './typing';
 import { Button, Card, Empty, Field, Icon, IconAct, linkButton, Money, Page, Wrong } from './ui';
 
 const NOBODY = new Set<string>();
@@ -53,7 +54,8 @@ function Row({ h, on, onHover }: { h: AdminHome; on: boolean; onHover: (slot: st
   const { types, me, drafts } = useDesk();
   const type = types.find((t) => t.id === h.unitTypeId)!;
   const area = h.carpetArea ?? type.carpetArea;
-  const price = drafts[h.id]?.price ?? h.price;
+  const price = drafts[h.id]?.changes.price ?? h.price;
+  const theirs = 'price' in (meanwhile(h, drafts[h.id]) ?? {});
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState('');
   const edit = can(me!.role, 'homes.edit');
@@ -62,8 +64,6 @@ function Row({ h, on, onHover }: { h: AdminHome; on: boolean; onHover: (slot: st
     setWrong('');
     try {
       await saveHome(h.id, { price });
-      const { price: _done, ...rest } = drafts[h.id] ?? {};
-      draft(h.id, rest);
       say(`Home ${h.id} is now ${rupees(price)}`);
     } catch (e) {
       setWrong(wordsOf(e));
@@ -72,8 +72,7 @@ function Row({ h, on, onHover }: { h: AdminHome; on: boolean; onHover: (slot: st
     }
   };
   const drop = () => {
-    const { price: _drop, ...rest } = drafts[h.id] ?? {};
-    draft(h.id, rest);
+    draft(h.id, { price: h.price });
     setWrong('');
   };
   return (
@@ -99,9 +98,9 @@ function Row({ h, on, onHover }: { h: AdminHome; on: boolean; onHover: (slot: st
           }}
         >
           <Field label="Price" hint={`${formatINR(price)}, ${rupees(price / area)} per sq ft`} changed={price !== h.price}>
-            {(id) => <Money id={id} value={price} onChange={(v) => draft(h.id, { ...drafts[h.id], price: v })} />}
+            {(id) => <Money id={id} value={price} onChange={(v) => draft(h.id, { price: v })} />}
           </Field>
-          <Wrong>{wrong}</Wrong>
+          <Wrong>{theirs ? meanwhileWords({ price: h.price }) : wrong}</Wrong>
           {price !== h.price && (
             <div className="mt-3 flex gap-2">
               <Button type="submit" kind="act" busy={busy} disabled={price < 1}>

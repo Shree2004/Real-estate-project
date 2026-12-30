@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { allIn, kingHeights, can, formatINR, roomArea, roomFeet, type AdminHome, type Change, type LayoutRoom, type RoomSizes } from '@re/shared';
-import { get, wordsOf } from './api';
+import { ApiError, get, wordsOf } from './api';
 import { FloorFigure } from './Floor';
-import { ago, changeWords, count, feet, plural, rupees, STATUSES, mid } from './format';
+import { ago, changeWords, count, feet, meanwhileWords, plural, rupees, STATUSES, mid } from './format';
 import { draft, say, saveHome, useDesk, type HomeChanges } from './store';
+import { meanwhile } from './typing';
 import { Card, Empty, Feet, Field, H2, Icon, Input, linkButton, Money, Num, Page, Choice, SaveBar, StatusWord, Dot, TextArea } from './ui';
 
 /** The rooms of a type as drawn, each with its size in inches. */
@@ -56,8 +57,6 @@ export function RoomTable({ typeId, value, base, onChange, disabled }: { typeId:
   );
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
 export function Home() {
   const { id } = useParams();
   const h = useDesk((s) => s.homes.find((x) => x.id === id));
@@ -75,7 +74,8 @@ export function Home() {
 function Editor({ h }: { h: AdminHome }) {
   const { homes, types, towers, me, drafts } = useDesk();
   const go = useNavigate();
-  const mine = drafts[h.id] ?? {};
+  const mine: HomeChanges = drafts[h.id]?.changes ?? {};
+  const theirs = meanwhile(h, drafts[h.id]);
   const now: AdminHome = { ...h, ...mine };
   const type = types.find((t) => t.id === h.unitTypeId)!;
   const tower = towers.find((t) => t.id === h.towerId)!;
@@ -90,10 +90,8 @@ function Editor({ h }: { h: AdminHome }) {
     return () => void (on = false);
   }, [h.id, h.version]);
 
-  // Only what differs from what is stored counts as a change.
   const put = (c: HomeChanges) => {
-    const next = { ...mine, ...c };
-    draft(h.id, Object.fromEntries(Object.entries(next).filter(([k, v]) => !same(v, h[k as keyof AdminHome]))) as HomeChanges);
+    draft(h.id, c);
     setWrong('');
   };
   const is = (k: keyof HomeChanges) => k in mine;
@@ -105,10 +103,10 @@ function Editor({ h }: { h: AdminHome }) {
     setBusy(true);
     try {
       await saveHome(h.id, mine);
-      draft(h.id, null);
       say(`Home ${h.id} saved`);
     } catch (e) {
-      setWrong(`${wordsOf(e)}. Your changes are still here: please look them over, then save again`);
+      // Where someone else was first in the same place, the bar says so by itself.
+      setWrong(e instanceof ApiError && e.overlap ? '' : `${wordsOf(e)}. Your changes are still here: please look them over, then save again`);
     } finally {
       setBusy(false);
     }
@@ -251,7 +249,7 @@ function Editor({ h }: { h: AdminHome }) {
         </div>
       </div>
       <SaveBar show={changed > 0} busy={busy} wrong={wrong} onSave={() => void save()} onDrop={() => (draft(h.id, null), setWrong(''))}>
-        {plural(changed, 'change')} to home {h.id} not saved yet
+        {theirs ? <span className="text-(--s-bad)">{meanwhileWords(theirs)}</span> : `${plural(changed, 'change')} to home ${h.id} not saved yet`}
       </SaveBar>
     </Page>
   );
