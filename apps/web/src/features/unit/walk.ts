@@ -113,17 +113,33 @@ export const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), M
 const orient = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
 const crosses = (p: Pt, q: Pt, c: Pt, d: Pt) => orient(p, q, c) * orient(p, q, d) < -1e-9 && orient(c, d, p) * orient(c, d, q) < -1e-9;
 
+/** What a doorway can stand behind, unseen: as tall as you, and solid. */
+const HIDES = new Set(['wardrobe', 'crockery', 'fridge', 'appliance', 'tallCabinet']);
+
 /**
- * The part of a doorway you can see from where you stand, as near its middle as may be; null
- * when it's round a corner (the room's own walls are in the way).
+ * The part of a doorway you can see from where you stand, as near its middle as may be, or else
+ * the floor just before it; null when it's round a corner (the room's own walls, or a cupboard
+ * or a fridge, are in the way).
  */
-export function sightOf(room: LayoutRoom, here: Pt, e: Exit): Pt | null {
+export function sightOf(layout: UnitLayout, room: LayoutRoom, here: Pt, e: Exit): Pt | null {
   const [a, b] = e.ends;
+  // Half a foot wider all round, so a marker isn't left hanging on the edge of one.
+  const tall = (layout.furniture ?? [])
+    .filter((f) => HIDES.has(f.kind))
+    .map((f) => ({ x: f.x - 0.5, y: f.y - 0.5, w: f.w + 1, d: f.d + 1 }))
+    .filter((f) => here[0] < f.x || here[0] > f.x + f.w || here[1] < f.y || here[1] > f.y + f.d);
   const walls = room.outline.map((q, i) => [q, room.outline[(i + 1) % room.outline.length]] as [Pt, Pt]).filter(([c, d]) => segDist(e.at, c, d) > 0.05);
-  for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88]) {
-    const p: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    if (!walls.some(([c, d]) => crosses(here, p, c, d))) return p;
-  }
+  const clear = (p: Pt) =>
+    !walls.some(([c, d]) => crosses(here, p, c, d)) &&
+    !tall.some((f) => crosses(here, p, [f.x, f.y], [f.x + f.w, f.y + f.d]) || crosses(here, p, [f.x + f.w, f.y], [f.x, f.y + f.d]));
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const n: Pt = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+  const into = contains(room.outline, [e.at[0] + n[0] * 0.5, e.at[1] + n[1] * 0.5]) ? 1 : -1;
+  for (const before of [0, 1.5, 2.5, 3.5])
+    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88]) {
+      const p: Pt = [a[0] + (b[0] - a[0]) * t + n[0] * into * before, a[1] + (b[1] - a[1]) * t + n[1] * into * before];
+      if (clear(p)) return p;
+    }
   return null;
 }
 

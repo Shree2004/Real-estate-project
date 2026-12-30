@@ -33,8 +33,8 @@ export interface PanoramaProps {
   direct?: boolean;
   onGo: (to: number, yaw: number) => void;
   onHeading?: (yaw: number) => void;
-  /** Where you are while walking between rooms (null once you arrive). */
-  onSpot?: (at: Pt | null) => void;
+  /** Where you stand in the home: all along a walk, and once on arriving anywhere. */
+  onSpot?: (at: Pt) => void;
   onReady?: () => void;
   compact?: boolean;
 }
@@ -416,7 +416,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
     dome.visible = false;
     if (quad.current) quad.current.visible = true;
     cam.position.set(0, 0, 0);
-    onSpot?.(null);
+    onSpot?.(a.shot.at);
     w.done();
   };
 
@@ -489,6 +489,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
           a.cam = { yaw: next.look, pitch: pitchIn(next), fov: fovIn(next, base) };
           arrive(a.cam);
           mixB.current = 0;
+          onSpot?.(next.at);
           settle();
           onReady?.();
         })
@@ -566,6 +567,7 @@ function Scene({ layout, drawn, mirror, shots, outside, room, via, direct, onHea
         b.fill = f;
         b.cam = { yaw: next.look, pitch: pitchIn(next), fov: fb };
         arrive(b.cam);
+        onSpot?.(next.at);
         const fb0 = b.cam.fov;
         const dur = lean ? 1150 : 700;
         tweens.current.push({
@@ -740,8 +742,8 @@ function Panorama(props: PanoramaProps) {
   const base = rad(props.compact ? 74 : 64);
   const on = shown === props.room;
 
-  // Doorways in sight are marked where they stand; the rest (the way you came in, and any
-  // round a corner) wait at the side.
+  // Doorways in sight are marked where they stand; on a phone the rest (the way you came in, and
+  // any round a corner) wait at the side.
   const { ahead, aside } = useMemo(() => {
     const shot = shots[shown];
     const room = layout.rooms[shown];
@@ -749,7 +751,7 @@ function Panorama(props: PanoramaProps) {
     const ahead: { e: Exit; p: Pt }[] = [];
     const aside: Exit[] = [];
     for (const e of exitsOf(layout, shown, shot.at)) {
-      const p = sightOf(room, shot.at, e);
+      const p = sightOf(layout, room, shot.at, e);
       if (p && Math.abs(angleDiff(bearing(shot.at, p), shot.yaw)) < shot.span / 2 - rad(8)) ahead.push({ e, p });
       else aside.push(e);
     }
@@ -792,13 +794,9 @@ function Panorama(props: PanoramaProps) {
               </div>
             </div>
           ))}
-        {aside.length > 0 && (
-          // On a phone, halfway up; on a laptop, below the room's card (or beside it, where there's no height left).
-          <div
-            className={`absolute left-4 flex flex-col items-start gap-2 ${
-              props.compact ? 'top-1/2 -translate-y-1/2' : 'top-[max(396px,calc(50%-44px))] [@media(max-height:579px)]:top-1/2 [@media(max-height:579px)]:left-[368px] [@media(max-height:579px)]:-translate-y-1/2'
-            }`}
-          >
+        {/* On a phone only, under the room's card and clear of the doorways: a laptop has the home's plan to pick them from. */}
+        {props.compact && aside.length > 0 && (
+          <div className="absolute inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+66px)] flex flex-wrap items-start gap-2">
             {aside.map((e) => {
               const back = e.to === shot?.from;
               return (

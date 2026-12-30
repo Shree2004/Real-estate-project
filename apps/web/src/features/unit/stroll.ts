@@ -188,11 +188,12 @@ const shownFragment = /* glsl */ `
     float sb;
     vec4 a = shot(texA, fillA, fills.x, depA, capA, imgA, sa);
     vec4 b = shot(texB, fillB, fills.y, depB, capB, imgB, sb);
-    // Both see it: blend by how far along you are; one does: that one; neither: a plain colour.
+    // Both see it: blend by how far along you are; one does: that one; neither: a plain colour,
+    // as warm and as bright as the renders' own walls and floors.
     float wa = sa * (1.0 - mixB * sb);
     float wb = sb * (1.0 - (1.0 - mixB) * sa);
     float wf = (1.0 - sa) * (1.0 - sb);
-    vec4 f = vec4(vTone * (0.62 + 0.2 * abs(vNrm.y)), 1.0);
+    vec4 f = vec4(vTone * vec3(0.76, 0.69, 0.62) * (1.0 + 0.3 * abs(vNrm.y)), 1.0);
     vec4 c = (a * wa + b * wb + f * wf) / max(wa + wb + wf, 1e-4);
     gl_FragColor = vec4(c.rgb + skyAt(normalize(vPos - cameraPosition)) * (1.0 - c.a), 1.0);
   }`;

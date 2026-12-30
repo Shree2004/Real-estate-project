@@ -104,7 +104,7 @@ export function WalkPage() {
   // Which way you look, for the plan: set straight on the page, sixty times a second.
   const page = useRef<HTMLDivElement>(null);
   const onHeading = useCallback((yaw: number) => page.current?.style.setProperty('--look', `${((yaw * 180) / Math.PI).toFixed(1)}deg`), []);
-  // Where you are on the plan while walking between rooms.
+  // Where you stand on the plan: it follows the walk, not the room picked.
   const [spot, setSpot] = useState<Pt | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -182,7 +182,7 @@ export function WalkPage() {
       {shade}
 
       <div className={`pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 ${phone ? 'p-3' : 'p-4'}`} style={{ paddingTop: phone ? 'max(0.75rem, env(safe-area-inset-top))' : undefined }}>
-        <RoomCard layout={layout} room={index} home={`Home ${unit.id}, ${tower.name}, floor ${unit.floorNumber}`} back={`Back to home ${unit.id} in 3D`} onBack={exit} onPick={jump} phone={phone}>
+        <RoomCard layout={layout} room={index} home={`Home ${unit.id}, ${tower.name}, floor ${unit.floorNumber}`} back={`Back to home ${unit.id} in 3D`} onBack={exit} phone={phone}>
           {phone && visit}
         </RoomCard>
         {!phone && (
