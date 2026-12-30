@@ -742,26 +742,23 @@ function Panorama(props: PanoramaProps) {
   const base = rad(props.compact ? 74 : 64);
   const on = shown === props.room;
 
-  // Doorways in sight are marked where they stand; on a phone the rest (the way you came in, and
-  // any round a corner) wait at the side.
-  const { ahead, aside } = useMemo(() => {
+  // Doorways in sight are marked where they stand. The rest (the way you came in, and any round a
+  // corner) are picked from the home's plan or the list of rooms.
+  const ahead = useMemo(() => {
     const shot = shots[shown];
     const room = layout.rooms[shown];
-    if (!shot || !room) return { ahead: [], aside: [] };
+    if (!shot || !room) return [];
     const ahead: { e: Exit; p: Pt }[] = [];
-    const aside: Exit[] = [];
     for (const e of exitsOf(layout, shown, shot.at)) {
       const p = sightOf(layout, room, shot.at, e);
       if (p && Math.abs(angleDiff(bearing(shot.at, p), shot.yaw)) < shot.span / 2 - rad(8)) ahead.push({ e, p });
-      else aside.push(e);
     }
-    aside.sort((a, b) => Number(b.to === shot.from) - Number(a.to === shot.from));
-    return { ahead, aside };
+    return ahead;
   }, [layout, shots, shown]);
   anchors.current.length = ahead.length;
   const shot = shots[shown];
   const here = shot?.at;
-  const go = (e: Exit, p: Pt = e.at) => here && onGo(e.to, bearing(here, p));
+  const go = (e: Exit, p: Pt) => here && onGo(e.to, bearing(here, p));
 
   return (
     <div className="relative size-full select-none">
@@ -794,26 +791,6 @@ function Panorama(props: PanoramaProps) {
               </div>
             </div>
           ))}
-        {/* On a phone only, under the room's card and clear of the doorways: a laptop has the home's plan to pick them from. */}
-        {props.compact && aside.length > 0 && (
-          <div className="absolute inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+66px)] flex flex-wrap items-start gap-2">
-            {aside.map((e) => {
-              const back = e.to === shot?.from;
-              return (
-                <button
-                  key={e.to}
-                  onClick={() => go(e)}
-                  className={`${on ? 'pointer-events-auto' : ''} sheet sheet-still flex h-10 items-center gap-2 rounded-[10px] pr-4 pl-3 text-[14px] font-medium transition-colors duration-150 hover:text-(--s-accent)`}
-                >
-                  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d={back ? 'M7 4.5 3.5 8 7 11.5M4 8h6.5a3.5 3.5 0 0 1 0 7' : 'M3.5 9h11M10 4.5 14.5 9 10 13.5'} />
-                  </svg>
-                  {back ? `Back to ${e.label.toLowerCase()}` : e.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
       {!ready && !failed && (
         <div className="absolute inset-0 grid place-items-center">

@@ -436,6 +436,18 @@ export function doorViews(layout: UnitLayout): DoorView[] {
   return out;
 }
 
+/** The rooms in the order you come to them from the front door: nearest first, by the way you walk. */
+export function doorOrder(layout: UnitLayout): number[] {
+  const views = doorViews(layout);
+  const far = (i: number): number => {
+    const { from, via } = views[i];
+    if (from < 0) return 0;
+    const [a, b] = [mid(views[from].via), mid(via)];
+    return far(from) + Math.hypot(b[0] - a[0], b[1] - a[1]);
+  };
+  return layout.rooms.map((_, i) => i).sort((p, q) => far(p) - far(q));
+}
+
 // ---------------------------------------------------------------- the renders
 
 export interface RoomShot {

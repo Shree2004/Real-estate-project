@@ -375,7 +375,7 @@ export function FloorPage() {
         >
           {bar}
         </motion.div>
-        <div className="absolute inset-x-2 top-[76px]" style={{ bottom: 'calc(max(0.75rem, env(safe-area-inset-bottom)) + 280px)' }}>
+        <div className="absolute inset-x-2 top-[66px]" style={{ bottom: 'calc(max(0.75rem, env(safe-area-inset-bottom)) + 280px)' }}>
           <div ref={fitRef} className="absolute inset-0" />
           <div className="absolute inset-0 flex items-center justify-center">{plan}</div>
         </div>

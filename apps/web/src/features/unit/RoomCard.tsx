@@ -97,13 +97,13 @@ export function RoomCard({ layout, room: index, home, back, onBack, phone, child
 
   if (phone)
     return (
-      <div className="sheet sheet-still pointer-events-auto flex min-w-0 flex-1 items-center gap-2 rounded-[16px] p-2">
+      <div className="sheet sheet-still pointer-events-auto flex min-w-0 flex-1 items-center gap-1 rounded-[14px] p-[3px]">
         <IconButton sign="back" label={back} onClick={onBack} />
         <div className="min-w-0 flex-1">
-          <motion.h1 key={room.name} className="truncate font-display text-[22px] leading-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
+          <motion.h1 key={room.name} className="truncate font-display text-[17px] leading-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
             {room.name}
           </motion.h1>
-          <p className="truncate text-[13px] leading-4 text-(--s-ink2) tabular-nums">{roomSize(room)}</p>
+          <p className="truncate text-[12px] leading-[14px] text-(--s-ink2) tabular-nums">{roomSize(room)}</p>
         </div>
         {children}
       </div>

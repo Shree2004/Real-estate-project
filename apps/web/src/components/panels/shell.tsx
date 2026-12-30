@@ -20,8 +20,10 @@ export function Window({ title, onClose, className = '', children }: { title: st
   );
 }
 
-/** What is under the window. */
-export const Body = ({ children }: { children: ReactNode }) => <div className="flex flex-1 flex-col px-5 pt-5 pb-6 sm:px-7">{children}</div>;
+/** What is under the window. `scrolls`: only this moves, the window stays (where the screen is tall enough for both). */
+export const Body = ({ scrolls, children }: { scrolls?: boolean; children: ReactNode }) => (
+  <div className={`flex flex-1 flex-col px-5 pt-5 pb-6 sm:px-7 ${scrolls ? 'scroll-sheet [@media(min-height:560px)]:min-h-0 [@media(min-height:560px)]:overflow-y-auto [@media(min-height:560px)]:overscroll-contain' : ''}`}>{children}</div>
+);
 
 export const Small = ({ children }: { children: ReactNode }) => <p className="mt-auto pt-4 text-[12px] leading-[18px] text-(--s-mute)">{children}</p>;
 

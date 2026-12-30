@@ -459,7 +459,9 @@ export function planWalk(layout: UnitLayout, shots: RoomShot[], from: number, to
   const hall = PASSAGE.test(layout.rooms[to].name);
   const aside = angleDiff(B.look, tEnd);
   const walled = !!B.open && B.open(tEnd) < B.open(B.yaw) * 0.85;
-  const ahead = !inB(tEnd) ? B.look : hall ? (walled ? B.yaw : tEnd) : tEnd + Math.max(-1, Math.min(1, aside));
+  // (Back at the front door you turn round to the home: the door itself would fill the view.)
+  const home = B.from < 0;
+  const ahead = home || !inB(tEnd) ? B.look : hall ? (walled ? B.yaw : tEnd) : tEnd + Math.max(-1, Math.min(1, aside));
   // A doorway within about 100° of where you look: turn to it, then walk. One right behind
   // you: step back through it still facing the same way, if the next room's render reaches
   // that way and that is a fair view of it; otherwise turn as you walk.
@@ -497,7 +499,7 @@ export function planWalk(layout: UnitLayout, shots: RoomShot[], from: number, to
     if (t < turnMs) yaw = yaw0 + turn * easeInOut(t / turnMs);
     else if (mode === 'back') yaw = yaw0;
     else if (mode === 'glide') yaw = yaw0 + spin * sstep(0.05, 0.85, kw);
-    else yaw = lerpAngle(heading(d), endYaw, sstep(0.62, 1, kw));
+    else yaw = lerpAngle(heading(d), endYaw, sstep(home ? 0.35 : 0.62, 1, kw));
     // Which step of the route: between the spots either side of where you are.
     let leg = 0;
     while (leg < capS.length - 2 && d > capS[leg + 1]) leg++;

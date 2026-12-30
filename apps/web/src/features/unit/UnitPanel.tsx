@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { bounds, formatArea, formatINR, roomSize, type LayoutRoom, type Pt, type Unit, type UnitLayout, type UnitType } from '@re/shared';
 import { ACT, QUIET } from '../../components/controls';
+import { Sign } from '../../components/PageBar';
 import { STATUS_INK, STATUS_LABEL } from '../floor/FloorPanel';
 
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
@@ -25,6 +26,7 @@ export function HomePanel({
   onPick,
   onWalk,
   onFreeFloor,
+  fold,
 }: {
   info: HomeInfo;
   rooms: LayoutRoom[];
@@ -34,6 +36,8 @@ export function HomePanel({
   onPick: (i: number) => void;
   onWalk: () => void;
   onFreeFloor: () => void;
+  /** On a phone: whether the rooms are open, and the arrow that opens them. */
+  fold?: { open: boolean; onFold: () => void };
 }) {
   const { unit, type } = info;
   const sold = unit.status === 'sold';
@@ -46,10 +50,11 @@ export function HomePanel({
     const top = row.offsetTop - ul.offsetTop;
     if (top < ul.scrollTop || top + row.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTo({ top: top - ul.clientHeight / 2 + row.offsetHeight / 2, behavior: 'smooth' });
   }, [picked]);
+  const listed = !fold || fold.open;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 px-5 pt-4 pb-4">
+      <div className={`shrink-0 px-5 ${fold ? 'pt-3 pb-3' : 'pt-4 pb-4'}`}>
         <div className="flex items-baseline justify-between gap-3">
           <p className="font-display text-[26px] leading-8">{type.name}</p>
           <p className="font-display text-[26px] leading-8 tabular-nums">{sold ? STATUS_LABEL.sold : formatINR(unit.price)}</p>
@@ -57,18 +62,18 @@ export function HomePanel({
         <div className="mt-1 flex justify-between gap-3 text-[14px] leading-5 text-(--s-ink2) tabular-nums">
           <p>
             {formatArea(type.carpetArea)}
-            <br />
+            {fold ? ', ' : <br />}
             {type.beds} beds, {type.baths} baths
           </p>
           <p className="text-right">
-            {unit.price !== null && <>{rupees.format(Math.round(unit.price / type.carpetArea))} per sq ft</>}
-            {!sold && <br />}
+            {!fold && unit.price !== null && <>{rupees.format(Math.round(unit.price / type.carpetArea))} per sq ft</>}
+            {!fold && !sold && <br />}
             <span className={sold ? '' : STATUS_INK[unit.status]}>{sold ? `Facing ${info.facing.toLowerCase()}` : STATUS_LABEL[unit.status]}</span>
           </p>
         </div>
       </div>
 
-      <ul ref={list} onPointerLeave={() => onHover(null)} className="scroll-sheet min-h-0 flex-1 overflow-y-auto border-y border-(--s-line)">
+      <ul ref={list} id="home-rooms" hidden={!listed} onPointerLeave={() => onHover(null)} className="scroll-sheet min-h-0 flex-1 overflow-y-auto border-y border-(--s-line)">
         {rooms.map((r, i) => (
           <li key={i} className="border-b border-(--s-line) last:border-0">
             <button
@@ -84,15 +89,25 @@ export function HomePanel({
         ))}
       </ul>
 
-      <div className="shrink-0 p-4">
-        {sold && info.freeOn !== null && (
+      <div className={`shrink-0 ${fold ? `px-3 pb-3 ${listed ? 'pt-3' : ''}` : 'p-4'}`}>
+        {sold && info.freeOn !== null && !fold?.open && (
           <button type="button" onClick={onFreeFloor} className={`${QUIET} mb-2 h-11 w-full bg-(--s-raise)`}>
             Same home on floor {info.freeOn}
           </button>
         )}
-        <button type="button" onClick={onWalk} className={`${ACT} h-11 w-full`}>
-          Walk through the home
-        </button>
+        <div className="flex gap-2">
+          {fold && (
+            <button type="button" onClick={fold.onFold} aria-expanded={listed} aria-controls="home-rooms" className={`${QUIET} h-11 gap-1.5 bg-(--s-raise) pr-3 max-[359px]:px-3`}>
+              Rooms
+              <span className={`transition-transform duration-300 ${listed ? '' : 'rotate-180'}`}>
+                <Sign name="down" />
+              </span>
+            </button>
+          )}
+          <button type="button" onClick={onWalk} className={`${ACT} h-11 min-w-0 flex-1 px-2 max-[359px]:text-[14px]`}>
+            Walk through the home
+          </button>
+        </div>
       </div>
     </div>
   );

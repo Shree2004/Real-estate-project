@@ -341,8 +341,11 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
   const [W, H] = layout.size;
   const span = Math.max(W, H * 0.9);
   // Far enough back for the whole home to fit across, on a tall screen as on a wide one.
+  const tall = useThree((s) => s.size.height);
   const aspect = useThree((s) => Math.round((s.size.width / Math.max(1, s.size.height)) * 20) / 20);
   const dist = span * Math.max(2.05, 2.6 / Math.max(aspect, 0.4));
+  // On a tall screen there is height to spare: seen from higher up, the home fills more of it.
+  const tilt = aspect < 1.1 ? 0.6 : 0.82;
   const arrived = useRef(false);
   const roomBox = (i: number) => {
     const all = [...layout.rooms, ...layout.outdoor];
@@ -351,22 +354,54 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
     return new THREE.Box3(new THREE.Vector3(b.x - W / 2, 0, b.y - H / 2), new THREE.Vector3(b.x + b.w - W / 2, WALL_H, b.y + b.h - H / 2));
   };
 
+  // The view asked for last (turning it doesn't make it another one).
+  const view = useRef<Exclude<ViewMove, { type: 'turn' }>>({ type: 'angle' });
+  const go = (c: CameraControls, to: typeof view.current, afresh: boolean) => {
+    if (to.type === 'top') {
+      // Square to the screen, whichever way round it is nearest to, and all of it between the bars.
+      const q = Math.round(c.azimuthAngle / (Math.PI / 2));
+      const [w, h] = q % 2 ? [H, W] : [W, H];
+      const cam = c.camera as THREE.PerspectiveCamera;
+      const half = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+      // (In a low window, the buttons along the bottom take a good part of it.)
+      const free = Math.min(0.72, 1 - 104 / tall);
+      const far = Math.max(h / (2 * half * free), w / (2 * half * cam.aspect * 0.74)) + WALL_H;
+      c.setTarget(0, 0, 0, true);
+      c.setFocalOffset(0, Math.max(span * 0.06, (32 * 2 * half * far) / tall), 0, true);
+      c.rotateTo((q * Math.PI) / 2, 0.0001, true);
+      c.dollyTo(far, true);
+      return;
+    }
+    const box = to.type === 'room' && to.index !== null ? roomBox(to.index) : null;
+    if (box) {
+      c.rotatePolarTo(0.78, true);
+      c.fitToBox(box, true, { paddingTop: 2, paddingBottom: 2, paddingLeft: 2, paddingRight: 2 });
+      return;
+    }
+    c.setTarget(0, 0, 0, true);
+    c.setFocalOffset(0, span * 0.06, 0, true);
+    if (to.type === 'angle' && afresh) c.rotateTo(Math.PI * 0.12, tilt, true);
+    else c.rotatePolarTo(tilt, true);
+    c.dollyTo(dist, true);
+  };
+
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    // The window changed shape: just step back or forward.
-    if (arrived.current) return void (c.dollyTo(dist, !still), invalidate());
+    // The window changed shape: the same view again, to fit it, from the side it is seen from now.
+    if (arrived.current) return void (go(c, view.current, false), invalidate());
     // Arrive from straight above, as the floor plan was seen, then tilt into 3D.
     c.setLookAt(0, dist * 1.25, 0.01, 0, 0, 0, false);
     // Held a little high, clear of the controls along the bottom.
     c.setFocalOffset(0, span * 0.06, 0, false);
     const t = setTimeout(() => {
       arrived.current = true;
-      c.rotateTo(Math.PI * 0.12, 0.82, !still);
+      c.rotateTo(Math.PI * 0.12, tilt, !still);
       c.dollyTo(dist, !still);
       invalidate();
     }, still ? 0 : 250);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dist, invalidate]);
 
   // A command already there when this home mounted belongs to the home before it.
@@ -374,33 +409,9 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
   useEffect(() => {
     const c = ref.current;
     if (!c || !command || command.n === stale.current) return;
-    if (command.type === 'angle') {
-      c.setTarget(0, 0, 0, true);
-      c.rotateTo(Math.PI * 0.12, 0.82, true);
-      c.dollyTo(dist, true);
-    } else if (command.type === 'top') {
-      // Square to the screen, whichever way round it is nearest to, and all of it between the bars.
-      const q = Math.round(c.azimuthAngle / (Math.PI / 2));
-      const [w, h] = q % 2 ? [H, W] : [W, H];
-      const cam = c.camera as THREE.PerspectiveCamera;
-      const half = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-      c.setTarget(0, 0, 0, true);
-      c.rotateTo((q * Math.PI) / 2, 0.0001, true);
-      c.dollyTo(Math.max(h / (2 * half * 0.72), w / (2 * half * cam.aspect * 0.74)) + WALL_H, true);
-    } else if (command.type === 'turn') {
-      c.rotate(command.by, 0, true);
-    } else if (command.type === 'room') {
-      if (command.index === null) {
-        c.setTarget(0, 0, 0, true);
-        c.rotatePolarTo(0.82, true);
-        c.dollyTo(dist, true);
-      } else {
-        const box = roomBox(command.index);
-        if (!box) return;
-        c.rotatePolarTo(0.78, true);
-        c.fitToBox(box, true, { paddingTop: 2, paddingBottom: 2, paddingLeft: 2, paddingRight: 2 });
-      }
-    }
+    if (command.type === 'turn') return void c.rotate(command.by, 0, true);
+    view.current = command;
+    go(c, command, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [command?.n]);
 

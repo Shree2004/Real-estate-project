@@ -33,6 +33,11 @@ export function Location({ project, onClose }: { project: Project; onClose: () =
     };
   }, []);
 
+  // Picked on the map: its tile comes into view.
+  useEffect(() => {
+    list.current?.querySelector('[data-picked]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [picked]);
+
   // The drive under way, written straight to the tile: how far, and the minutes so far.
   const onDrive = useCallback((t: number) => {
     const tile = list.current?.querySelector<HTMLElement>('[data-picked]');
@@ -65,7 +70,7 @@ export function Location({ project, onClose }: { project: Project; onClose: () =
         )}
         <p className="pointer-events-none absolute right-3 bottom-3 rounded-[5px] bg-[#0b0f19]/70 px-1.5 py-0.5 text-[11px] leading-4 text-(--s-ink2)">Imaginary map</p>
       </Window>
-      <Body>
+      <Body scrolls>
         <p className="text-[15px] leading-6 text-(--s-ink2)">{loc.address}</p>
         <ul ref={list} className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
           {stops.map((n) => {

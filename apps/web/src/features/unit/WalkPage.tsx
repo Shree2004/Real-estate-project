@@ -1,28 +1,31 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { bounds, type Pt, type UnitLayout } from '@re/shared';
+import { bounds, innerPoint, type Pt, type UnitLayout } from '@re/shared';
 import { useVisit } from '../../store/visit';
 import { ACT, QUIET } from '../../components/controls';
-import { LegalLine } from '../../components/Legal';
 import { useHome, useMedia } from './hooks';
 import { RoomCard } from './RoomCard';
-import { outsideView, roomShots, roomSlugs, spacesOf } from './walk';
+import { doorOrder, outsideView, roomShots, roomSlugs, spacesOf } from './walk';
 
 // three.js and the room renders only load once someone steps inside.
 const Panorama = lazy(() => import('./Panorama'));
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
+/** On a phone: how large the map is drawn, and the numbers on it, in points. */
+const DOCK = 140;
+const DIGIT = 11;
+
 /** The home from above: where you stand and which way you look (--look, set as you turn). */
-function WalkMap({ layout, room, at, onPick }: { layout: UnitLayout; room: number; at: Pt; onPick: (i: number) => void }) {
+function WalkMap({ layout, room, at, onPick, order, className = '' }: { layout: UnitLayout; room: number; at: Pt; onPick: (i: number) => void; /** Numbers the rooms, as the list beside it does. */ order?: number[]; className?: string }) {
   const all = [...layout.rooms, ...layout.outdoor];
   const b = bounds(all.flatMap((r) => r.outline));
   const pad = 0.5;
   const path = (pts: Pt[]) => `M${pts.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
   const [x, y] = at;
   return (
-    <svg viewBox={`${b.x - pad} ${b.y - pad} ${b.w + pad * 2} ${b.h + pad * 2}`} className="block w-full overflow-visible">
+    <svg viewBox={`${b.x - pad} ${b.y - pad} ${b.w + pad * 2} ${b.h + pad * 2}`} className={`block w-full overflow-visible ${className}`}>
       {all.map((r, i) => {
         const indoor = i < layout.rooms.length;
         return (
@@ -39,6 +42,16 @@ function WalkMap({ layout, room, at, onPick }: { layout: UnitLayout; room: numbe
           >
             <title>{r.name}</title>
           </path>
+        );
+      })}
+      {order?.map((i, n) => {
+        const [cx, cy] = innerPoint(layout.rooms[i].outline);
+        return (
+          i !== room && (
+            <text key={i} x={cx} y={cy} dy="0.35em" textAnchor="middle" fontSize={(Math.max(b.w, b.h) * DIGIT) / DOCK} fill="rgb(255 255 255 / .8)" className="pointer-events-none tabular-nums">
+              {n + 1}
+            </text>
+          )
         );
       })}
       <g transform={`translate(${x} ${y})`} className="pointer-events-none">
@@ -82,6 +95,35 @@ function RoomTabs({ layout, room, onPick }: { layout: UnitLayout; room: number; 
   );
 }
 
+/** On a phone, beside the map: the rooms as you come to them from the front door. */
+function RoomList({ layout, order, room, onPick }: { layout: UnitLayout; order: number[]; room: number; onPick: (i: number) => void }) {
+  const active = useRef<HTMLButtonElement>(null);
+  // The room you are in stays in sight (scrolling only the list).
+  useEffect(() => {
+    const row = active.current?.parentElement;
+    const list = row?.parentElement;
+    if (row && list) list.scrollTo({ top: row.offsetTop - (list.clientHeight - row.offsetHeight) / 2, behavior: 'smooth' });
+  }, [room]);
+  return (
+    <ol aria-label="Rooms, from the front door" className="scroll-sheet relative min-w-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+      {order.map((i, n) => (
+        <li key={i}>
+          <button
+            type="button"
+            ref={i === room ? active : undefined}
+            aria-current={i === room || undefined}
+            onClick={() => i !== room && onPick(i)}
+            className={`flex h-10 w-full items-center gap-2 rounded-[10px] pr-2 pl-1 text-left text-[14px] transition-colors duration-150 ${i === room ? 'bg-(--s-pick) font-medium' : 'text-(--s-ink2)'}`}
+          >
+            <span className={`w-5 shrink-0 text-right text-[13px] tabular-nums ${i === room ? 'text-(--s-accent)' : 'text-(--s-mute)'}`}>{n + 1}</span>
+            <span className="min-w-0 truncate">{layout.rooms[i].name}</span>
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** S4 — standing inside the home, room by room. */
 export function WalkPage() {
   const { room: slug } = useParams();
@@ -92,6 +134,7 @@ export function WalkPage() {
   const phone = narrow || short;
   const { unit, tower, layout, query, type, slot } = useHome();
   const slugs = useMemo(() => (layout ? roomSlugs(layout) : []), [layout]);
+  const order = useMemo(() => (layout ? doorOrder(layout) : []), [layout]);
   // Each room's render, made once per home type and turned to match how this home is placed.
   const shots = useMemo(
     () => (type?.layout ? roomShots(type.layout, type.id.replace(/^ut-/, ''), !!slot?.place?.mirrorX, !!slot?.place?.mirrorY) : []),
@@ -169,12 +212,6 @@ export function WalkPage() {
       Book a visit
     </button>
   );
-  const small = (
-    <>
-      <span>{phone ? 'Computer-generated view, furniture for illustration only' : 'Computer-generated view. Furniture and décor are for illustration only'}</span>
-      <LegalLine className="justify-center text-white/75" />
-    </>
-  );
 
   return (
     <div ref={page} className="relative h-full w-full overflow-hidden bg-ink-950">
@@ -202,11 +239,19 @@ export function WalkPage() {
         </div>
       )}
 
-      <div className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 ${phone ? 'px-3' : 'px-4'}`} style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
-        <div className="sheet sheet-still pointer-events-auto max-w-full rounded-[14px] p-1.5">
-          <RoomTabs layout={layout} room={index} onPick={jump} />
-        </div>
-        <div className="flex flex-col items-center gap-x-4 text-center text-[12px] leading-4 text-white/75 lg:flex-row">{small}</div>
+      <div className={`pointer-events-none absolute inset-x-0 bottom-0 flex ${phone ? 'px-3' : 'justify-center px-4'}`} style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+        {phone ? (
+          <div className={`sheet sheet-still pointer-events-auto flex w-full max-w-[420px] overflow-hidden rounded-[18px] ${short ? 'h-[136px]' : 'h-[172px]'}`}>
+            <div className="w-[46%] shrink-0 border-r border-(--s-line) p-3">
+              <WalkMap layout={layout} room={index} at={spot ?? shots[index]?.at ?? [0, 0]} onPick={teleport} order={order} className="h-full" />
+            </div>
+            <RoomList layout={layout} order={order} room={index} onPick={jump} />
+          </div>
+        ) : (
+          <div className="sheet sheet-still pointer-events-auto max-w-full rounded-[14px] p-1.5">
+            <RoomTabs layout={layout} room={index} onPick={jump} />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -54,13 +54,13 @@ export function PageBar({
   className?: string;
 }) {
   return (
-    <div className={`sheet flex min-w-0 items-center gap-2 rounded-[16px] p-2 ${className}`}>
+    <div className={`sheet flex min-w-0 items-center gap-2 rounded-[16px] p-2 max-md:gap-1 max-md:rounded-[14px] max-md:p-[3px] ${className}`}>
       <IconButton sign="back" label={back} onClick={onBack} />
       <div className="min-w-0 flex-1">
-        <motion.h1 key={title} className="truncate font-display text-[20px] leading-6 tabular-nums" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
+        <motion.h1 key={title} className="truncate font-display text-[20px] leading-6 tabular-nums max-md:text-[17px] max-md:leading-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
           {title}
         </motion.h1>
-        <p className="truncate text-[13px] leading-4 text-(--s-ink2) tabular-nums">{note}</p>
+        <p className="truncate text-[13px] leading-4 text-(--s-ink2) tabular-nums max-md:text-[12px] max-md:leading-[14px]">{note}</p>
       </div>
       {children}
     </div>

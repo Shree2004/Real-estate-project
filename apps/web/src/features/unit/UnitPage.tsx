@@ -4,7 +4,6 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { nearestOpenFloor, roomSize } from '@re/shared';
 import { Backdrop } from '../../components/Backdrop';
 import { ACT, QUIET } from '../../components/controls';
-import { IllustrationNote, LegalLine } from '../../components/Legal';
 import { IconButton, PageBar, Segment } from '../../components/PageBar';
 import { useVisit } from '../../store/visit';
 import { useHome, useMedia } from './hooks';
@@ -45,6 +44,8 @@ export function UnitPage() {
   const [heading, setHeading] = useState(0);
   const [copied, setCopied] = useState(false);
   const [carrying, setCarrying] = useState(false);
+  // On a phone the rooms wait behind an arrow, so that the 3D home has the screen.
+  const [listed, setListed] = useState(false);
   const pickRef = useRef<((x: number, y: number) => number | null) | null>(null);
   const n = useRef(0);
   const send = (c: ViewMove) => setCommand({ ...c, n: ++n.current });
@@ -158,11 +159,14 @@ export function UnitPage() {
           send({ type: m });
         }}
       />
-      <span className="mx-1.5 h-5 w-px bg-(--s-line)" />
-      <IconButton sign="turnLeft" label="Turn left" onClick={() => send({ type: 'turn', by: Math.PI / 4 })} />
+      {/* (On the smallest phones one way round is enough; a finger turns it too.) */}
+      <span className="contents max-[359px]:hidden">
+        <span className="mx-1.5 h-5 w-px bg-(--s-line)" />
+        <IconButton sign="turnLeft" label="Turn left" onClick={() => send({ type: 'turn', by: Math.PI / 4 })} />
+      </span>
       <IconButton sign="turnRight" label="Turn right" onClick={() => send({ type: 'turn', by: -Math.PI / 4 })} />
       {/* Which way is north. */}
-      <span role="img" aria-label="Which way is north" title="North" className="mr-2 ml-1 flex items-center gap-1 text-[14px] text-(--s-ink2)">
+      <span role="img" aria-label="Which way is north" title="North" className="mr-2 ml-1 flex items-center gap-1 text-[14px] text-(--s-ink2) max-[389px]:hidden">
         N
         <svg viewBox="-9 -9 18 18" className="size-[18px]" style={{ transform: `rotate(${(-heading * 180) / Math.PI}deg)` }}>
           <path d="M0 -8 L5 6.5 L0 3.6 L-5 6.5 Z" fill="#f0cf96" />
@@ -203,14 +207,15 @@ export function UnitPage() {
       <IconButton sign="right" label="Next home on this floor" onClick={() => goHome(1)} />
     </PageBar>
   );
-  const panel = <HomePanel info={info} rooms={rooms} active={active} picked={selected} onHover={phone ? () => {} : setHovered} onPick={(i) => pick(i === selected ? null : i)} onWalk={start} onFreeFloor={goFree} />;
+  const panel = <HomePanel info={info} rooms={rooms} active={active} picked={selected} onHover={phone ? () => {} : setHovered} onPick={(i) => pick(i === selected ? null : i)} onWalk={start} onFreeFloor={goFree} fold={phone ? { open: listed, onFold: () => setListed(!listed) } : undefined} />;
 
   if (phone) {
     return (
       <div className="relative flex h-full w-full flex-col gap-2 overflow-hidden bg-ink-950 px-3" style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))', paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
         <Backdrop />
         <div className="relative z-10">{bar}</div>
-        <div className="relative -mx-3 h-[42%] shrink-0">
+        {/* (Its new height at once, not step by step: the 3D home is drawn again for each.) */}
+        <div className={`relative -mx-3 min-h-0 ${listed ? 'h-[38%] shrink-0' : 'flex-1'}`}>
           {stage}
           <div className="pointer-events-none absolute inset-x-3 bottom-1 flex items-center justify-between">
             {viewTools}
@@ -218,10 +223,9 @@ export function UnitPage() {
           </div>
           <div className="pointer-events-none absolute inset-x-3 top-1 flex justify-center">{roomChip}</div>
         </div>
-        <motion.div className="sheet relative z-10 flex min-h-0 flex-1 flex-col rounded-[20px]" initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.2, ease: EASE }}>
+        <motion.div layout="position" className={`sheet relative z-10 flex min-h-0 flex-col rounded-[20px] ${listed ? 'flex-1' : 'shrink-0'}`} initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.2, ease: EASE, layout: { duration: 0.35, ease: EASE } }}>
           {panel}
         </motion.div>
-        <LegalLine className="relative justify-center text-white/75" />
       </div>
     );
   }
@@ -248,10 +252,6 @@ export function UnitPage() {
       >
         {bar}
         <aside className="sheet flex min-h-0 flex-col rounded-[20px]">{panel}</aside>
-        <div className="mt-auto shrink-0 space-y-1 px-2 text-[12px] leading-4 text-white/75 [@media(max-height:600px)]:hidden">
-          <IllustrationNote className="" />
-          <LegalLine className="" />
-        </div>
       </motion.div>
 
       <div className="sheet absolute top-4 right-4 z-10 flex items-center gap-1 rounded-[16px] p-2">
