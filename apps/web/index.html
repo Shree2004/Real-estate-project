@@ -10,6 +10,15 @@
     <meta name="description" content="King Heights, an imaginary project: a showcase of towers, floors and homes to explore room by room." />
     <!-- The homes and prices, asked for at once and not only when the code has come (src/data/useProject.ts). -->
     <link rel="preload" href="/api/public/project" as="fetch" crossorigin="anonymous" />
+    <script>
+      // For some seconds after an update the old page may still be handed out, its code already gone: ask again, a few times.
+      addEventListener('error', function (e) {
+        var n = Number(sessionStorage.getItem('re:again'));
+        if (e.target.tagName !== 'SCRIPT' || n > 7) return;
+        sessionStorage.setItem('re:again', n + 1);
+        setTimeout(function () { location.reload(); }, 2000);
+      }, true);
+    </script>
     <title>King Heights, Parel | Realtors Group showcase</title>
   </head>
   <body>
