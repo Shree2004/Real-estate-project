@@ -1,11 +1,13 @@
 import './admin.css';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { can, type Action } from '@re/shared';
+import { lookAtAlerts } from './alerts';
 import { ApiError, wordsOf } from './api';
 import { Account } from './Account';
 import { Activity } from './Activity';
+import { Backups } from './Backups';
 import { Dashboard } from './Dashboard';
 import { Enquiries } from './Enquiries';
 import { Floor } from './Floor';
@@ -27,6 +29,7 @@ const PAGES: { to: string; name: string; icon: IconName; may?: Action }[] = [
   { to: '/admin/settings', name: 'Settings', icon: 'settings', may: 'settings' },
   { to: '/admin/people', name: 'People', icon: 'people', may: 'people' },
   { to: '/admin/activity', name: 'Activity', icon: 'log', may: 'activity' },
+  { to: '/admin/backups', name: 'Backups', icon: 'copy', may: 'backups' },
 ];
 
 /** The way round the panel. Folded, it keeps its signs only. */
@@ -136,8 +139,19 @@ function Desk() {
   const [failed, setFailed] = useState('');
   useEffect(() => {
     load().catch((e) => setFailed(wordsOf(e)));
+    void lookAtAlerts().catch(() => {});
     return watch();
   }, [me!.id]);
+  // From an alert (public/alerts.js): there is news, or this is the page it is about.
+  const go = useNavigate();
+  useEffect(() => {
+    const hear = (e: MessageEvent<{ news?: true; go?: string }>) => {
+      if (e.data?.news) void load().catch(() => {});
+      if (e.data?.go?.startsWith('/admin')) void go(e.data.go);
+    };
+    navigator.serviceWorker?.addEventListener('message', hear);
+    return () => navigator.serviceWorker?.removeEventListener('message', hear);
+  }, [go]);
   useEffect(() => {
     const page = (PAGES.slice(1).find((p) => pathname.startsWith(p.to)) ?? PAGES[0]).name;
     document.title = `${fresh ? `(${fresh}) ` : ''}${page}, ${details?.name ?? 'admin panel'}`;
@@ -173,6 +187,7 @@ function Desk() {
           <Route path="settings" element={may('settings', <Settings />)} />
           <Route path="people" element={may('people', <People />)} />
           <Route path="activity" element={may('activity', <Activity />)} />
+          <Route path="backups" element={may('backups', <Backups />)} />
           <Route path="account" element={<Account />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>

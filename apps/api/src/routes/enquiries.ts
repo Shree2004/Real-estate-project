@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { can, STAGES, type Enquiry, type EnquiryNote, type Stage } from '@re/shared';
+import { can, consentSaid, SOURCES, STAGES, type Enquiry, type EnquiryNote, type Source, type Stage } from '@re/shared';
 import type { Db } from '../db';
 import { changesOf } from './homes';
-import { day, dayOf, demand, differing, former, log, parse, pick, Refusal, sendCsv, setting, who, type Columns, type Me, type Tools } from '../core';
+import { eraseFromCopies, daily } from './copies';
+import { person } from './public';
+import { day, dayOf, demand, details, differing, former, later, log, parse, pick, Refusal, sendCsv, setting, who, type Columns, type Me, type Tools } from '../core';
 import { PROJECT } from '../seed';
 
 const COLS: Columns = {
@@ -15,6 +17,7 @@ const COLS: Columns = {
   visitTime: 'visit_time',
   unitId: 'unit_id',
   page: 'page',
+  source: 'source',
   stage: 'stage',
   assignedTo: 'assigned_to',
   followUp: 'follow_up',
@@ -36,10 +39,21 @@ const Changes = z
   })
   .partial();
 
+/** Someone who rang or walked in, written in by the team. */
+const Added = z.object({
+  ...person,
+  source: z.enum(SOURCES.map((s) => s.id).filter((s) => s !== 'site') as [Source, ...Source[]], 'Please choose how they came'),
+  unitId: Changes.shape.unitId,
+  visitDay: Changes.shape.visitDay,
+  note: z.string().trim().max(4000, 'At most 4,000 characters').default(''),
+  agreed: z.literal(true, 'Please ask whether you may call them, and tick the box'),
+});
+
 /** Sales see their own and those nobody has taken; the others see all. */
 const within = (me: Me, param: number) => (can(me.role, 'enquiries.all') ? { sql: 'true', values: [] } : { sql: `(e.assigned_to is null or e.assigned_to = $${param})`, values: [me.id] });
 
-export function enquiryRoutes(app: FastifyInstance, { db, now }: Tools) {
+export function enquiryRoutes(app: FastifyInstance, o: Tools) {
+  const { db, now } = o;
   const one = async (t: Db, me: Me, id: string, lock = '') => {
     const w = within(me, 3);
     const [e] = /^\d{1,15}$/.test(id) ? await t.query<Enquiry>(`${SELECT} where e.project_id = $1 and e.id = $2 and ${w.sql} ${lock}`, [PROJECT, Number(id), ...w.values]) : [];
@@ -50,6 +64,26 @@ export function enquiryRoutes(app: FastifyInstance, { db, now }: Tools) {
   app.get('/enquiries', (req) => {
     const w = within(who(req), 2);
     return db.query<Enquiry>(`${SELECT} where e.project_id = $1 and ${w.sql} order by e.created_at desc, e.id desc limit 5000`, [PROJECT, ...w.values]);
+  });
+
+  app.post('/enquiries', async (req) => {
+    const me = who(req);
+    const b = parse(Added, req.body);
+    return db.tx(async (t) => {
+      if (b.unitId && !(await t.query('select 1 from units where project_id = $1 and id = $2', [PROJECT, b.unitId])).length) throw new Refusal(400, `There is no home ${b.unitId}`, 'invalid', { field: 'unitId' });
+      const at = new Date(now());
+      // Whoever rang or stood at the desk has been spoken to; and whoever writes them in keeps them.
+      const met = b.source === 'walkin' || b.source === 'call';
+      const stage: Stage = b.visitDay && b.visitDay >= dayOf(now()) ? 'visit' : b.source === 'walkin' ? 'visited' : b.source === 'call' ? 'called' : 'new';
+      const [{ id }] = await t.query<{ id: number }>(
+        `insert into enquiries (project_id, created_at, name, phone, phone_key, visit_day, unit_id, source, stage, assigned_to, last_contact_at, consent_text, consent_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $2) returning id`,
+        [PROJECT, at, b.name, b.phone, b.phone.replace(/\D/g, '').slice(-10), b.visitDay ?? null, b.unitId ?? null, b.source, stage, me.id, met ? at : null, consentSaid(await details(t), me.name)],
+      );
+      if (b.note) await t.query("insert into enquiry_notes (enquiry_id, user_id, at, kind, body) values ($1, $2, $3, 'note', $4)", [id, me.id, at, b.note]);
+      await log(t, me, { action: 'added', kind: 'enquiry', subject: String(id), after: { source: b.source } });
+      return one(t, me, String(id));
+    });
   });
 
   /** For the number beside "Enquiries". */
@@ -121,15 +155,17 @@ export function enquiryRoutes(app: FastifyInstance, { db, now }: Tools) {
     return db.tx(async (t) => {
       const e = await one(t, me, req.params.id, 'for update of e');
       if (e.erasedAt) return { erased: 0 };
+      const [{ key }] = await t.query<{ key: string }>('select phone_key as key from enquiries where id = $1', [e.id]);
       const gone = await t.query<{ id: number }>(
         `update enquiries set name = null, phone = null, phone_key = null, page = null, erased_at = $2, version = version + 1
-         where id = $1 or phone_key = (select phone_key from enquiries where id = $1) returning id`,
-        [e.id, new Date(now())],
+         where id = $1 or phone_key = $3 returning id`,
+        [e.id, new Date(now()), key],
       );
       for (const g of gone) {
         await t.query('delete from enquiry_notes where enquiry_id = $1', [g.id]);
         await log(t, me, { action: 'erased the details of the person in', kind: 'enquiry', subject: String(g.id) });
       }
+      await eraseFromCopies(t, key);
       return { erased: gone.length };
     });
   });
@@ -142,12 +178,13 @@ export function enquiryRoutes(app: FastifyInstance, { db, now }: Tools) {
     return sendCsv(
       reply,
       `enquiries-${dayOf(now())}.csv`,
-      ['Number', 'Received', 'Name', 'Phone', 'Visit day', 'Time', 'Home', 'Stage', 'With', 'Follow up', 'Last contact'],
+      ['Number', 'Received', 'Name', 'Phone', 'Came by', 'Visit day', 'Time', 'Home', 'Stage', 'With', 'Follow up', 'Last contact'],
       all.map((e) => [
         e.id,
         dayOf(new Date(e.createdAt).getTime()),
         e.erasedAt ? 'Erased' : e.name,
         phone(e.phone),
+        SOURCES.find((s) => s.id === e.source)!.name,
         e.visitDay,
         e.visitTime,
         e.unitId,
@@ -164,6 +201,8 @@ export function enquiryRoutes(app: FastifyInstance, { db, now }: Tools) {
   app.get('/dashboard', async (req) => {
     const me = who(req);
     const w = within(me, 2);
+    // (On a host without a nightly call, such as a laptop, this makes the day's copy.)
+    later(o, daily(o));
     const today = dayOf(now());
     // Weeks begin on Monday, in India.
     const monday = `date_trunc('week', %s + interval '330 minutes')::date`;

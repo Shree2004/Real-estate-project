@@ -56,8 +56,8 @@ export async function refresh() {
 /** Begins asking; called once, by the public site. Coming back to the tab asks again. */
 export function follow() {
   void refresh();
-  // Rather the sample than an empty page, should the answer be slow.
-  const slow = setTimeout(() => useSite.setState({ ready: true }), 1200);
+  // The sample has made-up prices: only when the answer is far too late, rather than an empty page.
+  const slow = setTimeout(() => useSite.setState({ ready: true }), 3000);
   const back = () => document.visibilityState === 'visible' && Date.now() - asked > 20_000 && void refresh();
   document.addEventListener('visibilitychange', back);
   window.addEventListener('focus', back);

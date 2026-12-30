@@ -1,14 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm ci",
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run check && npm run build",
   "outputDirectory": "apps/web/dist",
   "regions": ["sin1"],
   "functions": {
     "api/index.mjs": { "maxDuration": 30, "includeFiles": "apps/api/migrations/**" }
   },
+  "crons": [{ "path": "/api/public/daily", "schedule": "30 20 * * *" }],
   "rewrites": [
+    { "source": "/api/public/project", "destination": "/api?kept=project" },
     { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/(admin|admin/.*)", "destination": "/admin.html" },
     { "source": "/((?!assets/|walk/).*)", "destination": "/index.html" }
   ],
   "headers": [

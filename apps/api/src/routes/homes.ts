@@ -42,7 +42,7 @@ const text = (max: number) =>
     .transform((s) => s || null)
     .nullable();
 
-const HomeChanges = z
+export const HomeChanges = z
   .strictObject({
     status: z.enum(['available', 'hold', 'sold']),
     statusNote: text(200),
@@ -60,12 +60,12 @@ const HomeChanges = z
     notes: text(4000),
   })
   .partial();
-type HomeChanges = z.output<typeof HomeChanges>;
+export type HomeChanges = z.output<typeof HomeChanges>;
 
 /** What Sales may touch on a home. */
 const STATUS_ONLY = new Set(['status', 'statusNote']);
 
-const TypeChanges = z.strictObject({ name: z.string().trim().min(1, 'Please enter a name').max(40), beds: z.number().int().min(0).max(20), baths: z.number().int().min(0).max(20), carpetArea: sqft, rooms }).partial();
+export const TypeChanges = z.strictObject({ name: z.string().trim().min(1, 'Please enter a name').max(40), beds: z.number().int().min(0).max(20), baths: z.number().int().min(0).max(20), carpetArea: sqft, rooms }).partial();
 
 export const homes = (db: Db) => db.query<AdminHome>(`select ${pick(HOME)} from units where project_id = $1 order by tower_id, floor_number, slot_code`, [PROJECT]);
 export const types = (db: Db) => db.query<AdminType>(`select ${pick(TYPE)} from unit_types where project_id = $1 order by beds desc, id`, [PROJECT]);
@@ -76,7 +76,7 @@ const home = async (db: Db, id: string, lock = '') => {
 };
 
 /** One home, changed by the version it was read at. */
-async function save(t: Db, me: Me, id: string, version: number, asked: HomeChanges): Promise<AdminHome> {
+export async function saveHome(t: Db, me: Me, id: string, version: number, asked: HomeChanges): Promise<AdminHome> {
   demand(me, 'homes.status');
   if (Object.keys(asked).some((k) => !STATUS_ONLY.has(k))) demand(me, 'homes.edit');
   const old = await home(t, id, 'for update');
@@ -90,6 +90,18 @@ async function save(t: Db, me: Me, id: string, version: number, asked: HomeChang
   return h;
 }
 
+export async function saveType(t: Db, me: Me, id: string, version: number, asked: z.output<typeof TypeChanges>): Promise<AdminType> {
+  const [old] = await t.query<AdminType>(`select ${pick(TYPE)} from unit_types where project_id = $1 and id = $2 for update`, [PROJECT, id]);
+  if (!old) throw new Refusal(404, 'There is no such home type');
+  if (old.version !== version) throw new Refusal(409, `${old.name} was changed by someone else just now`, 'changed', { type: old });
+  const changes = differing<AdminType>(old, asked);
+  if (!Object.keys(changes).length) return old;
+  const set = setting(TYPE, changes, 3);
+  const [n] = await t.query<AdminType>(`update unit_types set ${set.sql}, updated_at = now(), version = version + 1 where project_id = $1 and id = $2 returning ${pick(TYPE)}`, [PROJECT, old.id, ...set.values]);
+  await log(t, me, { action: 'changed', kind: 'type', subject: old.name, before: former(old, changes), after: changes });
+  return n;
+}
+
 export const changesOf = (db: Db, where: string, values: unknown[], limit: number) =>
   db.query<Change>(`select id, at, user_name as by, action, kind, subject, before, after from activity where project_id = $1 ${where} order by id desc limit ${limit}`, [PROJECT, ...values]);
 
@@ -97,13 +109,13 @@ export function homeRoutes(app: FastifyInstance, { db, now }: Tools) {
   app.get('/homes', () => homes(db));
   app.get('/types', () => types(db));
 
-  app.patch<{ Params: { id: string } }>('/homes/:id', { config: { may: 'homes.status' } }, async (req) => {
+  app.patch<{ Params: { id: string } }>('/homes/:id', { config: { may: 'homes.status', shown: true } }, async (req) => {
     const b = parse(z.object({ version: z.int(), changes: HomeChanges }), req.body);
-    return db.tx((t) => save(t, who(req), req.params.id, b.version, b.changes));
+    return db.tx((t) => saveHome(t, who(req), req.params.id, b.version, b.changes));
   });
 
   /** Many homes: all of them are changed, or none. */
-  app.post('/homes/many', { config: { may: 'homes.status' } }, async (req) => {
+  app.post('/homes/many', { config: { may: 'homes.status', shown: true } }, async (req) => {
     const { items } = parse(z.object({ items: z.array(z.object({ id: z.string(), version: z.int(), changes: HomeChanges })).min(1, 'No homes were chosen').max(2000) }), req.body);
     const me = who(req);
     return db.tx(async (t) => {
@@ -112,7 +124,7 @@ export function homeRoutes(app: FastifyInstance, { db, now }: Tools) {
       // Always in the same order, so that two people saving many at once never wait for each other.
       for (const i of items.sort((a, b) => (a.id < b.id ? -1 : 1))) {
         try {
-          done.push(await save(t, me, i.id, i.version, i.changes));
+          done.push(await saveHome(t, me, i.id, i.version, i.changes));
         } catch (e) {
           if (!(e instanceof Refusal) || e.code !== 'changed') throw e;
           clash.push(...(e.extra!.homes as AdminHome[]));
@@ -125,19 +137,9 @@ export function homeRoutes(app: FastifyInstance, { db, now }: Tools) {
 
   app.get<{ Params: { id: string } }>('/homes/:id/history', (req) => changesOf(db, "and kind = 'home' and subject = $2", [req.params.id], 100));
 
-  app.patch<{ Params: { id: string } }>('/types/:id', { config: { may: 'homes.edit' } }, async (req) => {
+  app.patch<{ Params: { id: string } }>('/types/:id', { config: { may: 'homes.edit', shown: true } }, async (req) => {
     const b = parse(z.object({ version: z.int(), changes: TypeChanges }), req.body);
-    return db.tx(async (t) => {
-      const [old] = await t.query<AdminType>(`select ${pick(TYPE)} from unit_types where project_id = $1 and id = $2 for update`, [PROJECT, req.params.id]);
-      if (!old) throw new Refusal(404, 'There is no such home type');
-      if (old.version !== b.version) throw new Refusal(409, `${old.name} was changed by someone else just now`, 'changed', { type: old });
-      const changes = differing<AdminType>(old, b.changes);
-      if (!Object.keys(changes).length) return old;
-      const set = setting(TYPE, changes, 3);
-      const [n] = await t.query<AdminType>(`update unit_types set ${set.sql}, updated_at = now(), version = version + 1 where project_id = $1 and id = $2 returning ${pick(TYPE)}`, [PROJECT, old.id, ...set.values]);
-      await log(t, who(req), { action: 'changed', kind: 'type', subject: old.name, before: former(old, changes), after: changes });
-      return n;
-    });
+    return db.tx((t) => saveType(t, who(req), req.params.id, b.version, b.changes));
   });
 
   app.get('/homes.csv', { config: { may: 'export' } }, async (req, reply) => {

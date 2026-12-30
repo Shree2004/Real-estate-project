@@ -3,6 +3,8 @@ import helmet from '@fastify/helmet';
 import limits from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { demand, Refusal, who, type Tools } from './core';
+import { alertRoutes } from './routes/alerts';
+import { copyRoutes } from './routes/copies';
 import { enquiryRoutes } from './routes/enquiries';
 import { homeRoutes } from './routes/homes';
 import { COOKIE, loginRoutes, session } from './routes/login';
@@ -67,10 +69,16 @@ export async function buildApp(o: Options): Promise<FastifyInstance> {
         if (!early && me.role === 'owner' && !me.code) throw new Refusal(403, 'Please set up the code app first', 'setup-code');
         if (may) demand(me, may);
       });
+      // Before the person hears that it is saved, so that the next look at the site shows it.
+      admin.addHook('onSend', async (req, reply) => {
+        if (req.routeOptions.config.shown && reply.statusCode < 300) await o.changed?.();
+      });
       loginRoutes(admin, o);
       homeRoutes(admin, o);
       enquiryRoutes(admin, o);
       settingsRoutes(admin, o);
+      alertRoutes(admin, o);
+      copyRoutes(admin, o);
     },
     { prefix: '/api/admin' },
   );

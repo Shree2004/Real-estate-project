@@ -12,7 +12,8 @@
     "dev": "concurrently -k -n api,web -c yellow,cyan \"npm run dev -w @re/api\" \"npm run dev -w @re/web\"",
     "build": "npm run build -w @re/api && npm run build -w @re/web",
     "typecheck": "npm run typecheck -w @re/web && npm run typecheck -w @re/api",
-    "test": "npm run test -w @re/api"
+    "test": "npm run test -w @re/api",
+    "check": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

@@ -4,6 +4,7 @@ import { can, formatINR, STAGES, type Change, type Enquiry, type Stage } from '@
 import { get, wordsOf } from './api';
 import { Note } from './Facade';
 import { ago, changeWords, count, dayName, plural, STATUS, STATUSES, mid } from './format';
+import { Nudge } from './Nudge';
 import { useDesk } from './store';
 import { Button, Card, Empty, Face, H2, Page, StatusWord, Wrong } from './ui';
 
@@ -170,6 +171,7 @@ export function Dashboard() {
     <Page title="Dashboard" note={new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}>
       <Wrong>{wrong}</Wrong>
       <div className="grid grid-cols-1 gap-4">
+        <Nudge />
         <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           <Figure label="Still to sell" value={formatINR(worth('available'))} note={plural(by.available.length, 'open home')} />
           <Figure label="On hold" value={by.hold.length ? formatINR(worth('hold')) : '₹0'} note={plural(by.hold.length, 'home')} />

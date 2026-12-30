@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { can, STAGES, type Change, type Enquiry, type EnquiryNote, type Stage } from '@re/shared';
 import { useMedia } from '../features/unit/hooks';
+import { AddEnquiry } from './AddEnquiry';
 import { get, inTurn, patch, post, saveOver, wordsOf } from './api';
-import { ago, changeWords, count, dayName, groups, plural, stageName, STAGE_TONE, STATUS, today, mid } from './format';
+import { ago, changeWords, count, dayName, groups, plural, sourceName, stageName, STAGE_TONE, STATUS, today, mid } from './format';
 import { say, saveHome, useDesk } from './store';
 import { Button, Card, Dialog, Empty, Field, H2, Icon, IconAct, Input, linkButton, Page, Choice, rowButton, Dot, Search, Select, Tag, TextArea, Wrong } from './ui';
 
@@ -26,6 +27,7 @@ export function Enquiries() {
   const [q, setQ] = useSearchParams();
   const [all, setAll] = useState<Enquiry[] | null>(null);
   const [wrong, setWrong] = useState('');
+  const [adding, setAdding] = useState(false);
   const [view, stage, whose, find] = [q.get('view') ?? 'list', q.get('stage') ?? '', q.get('with') ?? '', q.get('find') ?? ''];
   const put = (k: string, v: string) =>
     setQ(
@@ -63,17 +65,32 @@ export function Enquiries() {
       title="Enquiries"
       note={all ? (all.length ? `${plural(all.length, 'enquiry', 'enquiries')}, ${fresh ? `${count(fresh)} new` : 'none new'}` : undefined) : undefined}
       actions={
-        can(me!.role, 'export') && (
-          <a href="/api/admin/enquiries.csv" className={linkButton()}>
-            <Icon name="save" /> Download for Excel
-          </a>
-        )
+        <>
+          {can(me!.role, 'export') && (
+            <a href="/api/admin/enquiries.csv" className={linkButton()}>
+              <Icon name="save" /> Download for Excel
+            </a>
+          )}
+          <Button kind="act" icon="plus" onClick={() => setAdding(true)}>
+            Add an enquiry
+          </Button>
+        </>
       }
     >
       <Wrong>{wrong}</Wrong>
+      {adding && (
+        <AddEnquiry
+          onClose={(e) => {
+            setAdding(false);
+            if (!e) return;
+            setAll((list) => list && [e, ...list]);
+            go(`/admin/enquiries/${e.id}`);
+          }}
+        />
+      )}
       {all && !all.length ? (
         <Card>
-          <Empty title="No enquiries yet">When someone fills in Book a visit on the site, their name, phone number and day appear here</Empty>
+          <Empty title="No enquiries yet">When someone fills in Book a visit on the site, their name, phone number and day appear here. Someone who rings or walks in, you add yourself</Empty>
         </Card>
       ) : (
         <>
@@ -167,6 +184,7 @@ function List({ rows, at, onOpen, narrow }: { rows: Enquiry[]; at?: string; onOp
                   <span className={`block truncate text-[15px] ${isNew(e) ? 'font-semibold' : 'font-medium'} ${e.erasedAt ? 'text-(--s-mute)' : ''}`}>
                     {nameOf(e)}
                     {e.times > 1 && <span className="ml-2 text-[13px] font-normal text-(--s-mute)">asked {e.times} times</span>}
+                    {e.source !== 'site' && <span className="ml-2 text-[13px] font-normal text-(--s-mute)">{mid(sourceName(e.source))}</span>}
                   </span>
                   {late(e) && <span className="-mt-0.5 block text-[13px] leading-4 text-(--s-bad)">{followWords(e)}</span>}
                 </td>
@@ -318,7 +336,8 @@ function Detail({ id, version, onClose, onChanged, onErased }: { id: string; /**
   const story = [
     ...full.notes.map((n) => ({ at: n.at, by: n.by, title: n.kind === 'call' ? 'Called' : '', body: n.body })),
     ...facts.map((c) => ({ at: c.at, by: c.by, title: changeWords(c).join(', ') || c.action[0].toUpperCase() + c.action.slice(1), body: '' })),
-    { at: e.createdAt, by: '', title: 'Asked for a visit on the site', body: '' },
+    // (Someone written in by hand: the log has it.)
+    ...(e.source === 'site' ? [{ at: e.createdAt, by: '', title: 'Asked for a visit on the site', body: '' }] : []),
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
 
   return (
@@ -514,7 +533,7 @@ function Erase({ e, onClose }: { e: Enquiry; onClose: (done: boolean) => void })
     <Dialog title={`Erase ${e.name}’s details`} onClose={() => onClose(false)}>
       <div className="space-y-4 text-[15px] leading-6 text-(--s-ink2)">
         <p>
-          Their name, phone number and every note go for good{e.times > 1 ? `, from all ${e.times} enquiries with this number` : ''}. What stays is that someone asked, and how it ended. This cannot be undone.
+          Their name, phone number and every note go for good{e.times > 1 ? `, from all ${e.times} enquiries with this number` : ''}. They go from the nightly backups too, but not from a copy or Excel file someone has downloaded. What stays is that someone asked, and how it ended. This cannot be undone.
         </p>
         <p>If you wrote their name on a home, as the buyer or the one it is held for, clear it there too.</p>
         <Wrong>{wrong}</Wrong>

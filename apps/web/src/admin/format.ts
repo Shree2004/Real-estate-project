@@ -1,4 +1,4 @@
-import { feetInches, formatINR, STAGES, type Change, type Stage, type UnitStatus } from '@re/shared';
+import { feetInches, formatINR, SOURCES, STAGES, type Change, type Source, type Stage, type UnitStatus } from '@re/shared';
 
 export type Tone = 'green' | 'amber' | 'red' | 'blue' | 'grey';
 export const STATUS: Record<UnitStatus, { name: string; dot: string; tone: Tone }> = {
@@ -9,6 +9,7 @@ export const STATUS: Record<UnitStatus, { name: string; dot: string; tone: Tone 
 };
 export const STATUSES: UnitStatus[] = ['available', 'hold', 'sold'];
 export const stageName = (s: Stage) => STAGES.find((x) => x.id === s)!.name;
+export const sourceName = (s: Source) => SOURCES.find((x) => x.id === s)!.name;
 export const STAGE_TONE: Record<Stage, Tone> = { new: 'blue', called: 'grey', visit: 'amber', visited: 'grey', negotiating: 'amber', booked: 'green', lost: 'red' };
 export const ROLE_NAME = { owner: 'Owner', manager: 'Manager', sales: 'Sales' } as const;
 
@@ -64,15 +65,17 @@ export function dayName(d: string): string {
   return x.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', ...(x.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
 }
 /** The same in the middle of a sentence: "today", but still "Fri 3 Jan". */
-export const mid = (s: string) => (/^(Just|Today|Tomorrow|Yesterday)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+export const mid = (s: string) => (/^(Just|Today|Tomorrow|Yesterday|Walk-in|Phone call|Broker|Referral|Another way)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 export const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+/** "Today, 5:20 pm". */
+export const stamp = (iso: string) => `${dayName(iso)}, ${time(iso)}`;
 /** "5 min ago", "Yesterday, 4:12 pm". */
 export function ago(iso: string): string {
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60e3);
   if (min < 1) return 'Just now';
   if (min < 60) return `${min} min ago`;
   if (min < 60 * 12 && daysFrom(iso) === 0) return `${Math.round(min / 60)} h ago`;
-  return `${dayName(iso)}, ${time(iso)}`;
+  return stamp(iso);
 }
 
 // ---------------------------------------------------------------- the log, in words
@@ -95,6 +98,7 @@ const FIELD: Record<string, [string, (v: unknown) => string]> = {
   furnishing: ['Furnishing', plain],
   possession: ['Possession', onDay],
   stage: ['Stage', (v) => (v ? stageName(v as Stage) : 'none')],
+  source: ['Came by', (v) => mid(sourceName(v as Source))],
   assignedTo: ['With', (v) => (v ? String(v) : 'nobody')],
   visitDay: ['Visit', onDay],
   visitTime: ['Time', plain],
@@ -117,6 +121,9 @@ const FIELD: Record<string, [string, (v: unknown) => string]> = {
 };
 /** Changed as a whole: what they say is too long for a line, or private. */
 const WHOLE: Record<string, string> = { rooms: 'Room sizes', statusNote: 'Note on the status', notes: 'Notes', nearby: 'Places nearby', amenities: 'Amenities' };
+
+/** What a field is called. */
+export const fieldName = (k: string) => WHOLE[k] ?? FIELD[k]?.[0] ?? k;
 
 /** What someone else saved in the places being typed in. */
 export const meanwhileWords = (theirs: object) => `Saved in the meantime: ${changeWords({ before: null, after: theirs as Record<string, unknown> }).join(', ')}. Save puts yours in its place, Discard keeps that one`;

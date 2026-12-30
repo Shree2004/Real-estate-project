@@ -20,10 +20,12 @@ export type Action =
   | 'export'
   | 'settings'
   | 'people'
-  | 'activity';
+  | 'activity'
+  /** The daily copies: see them, download everything, put one back. */
+  | 'backups';
 
 const MAY: Record<Role, Action[]> = {
-  owner: ['homes.status', 'homes.edit', 'enquiries.all', 'enquiries.erase', 'export', 'settings', 'people', 'activity'],
+  owner: ['homes.status', 'homes.edit', 'enquiries.all', 'enquiries.erase', 'export', 'settings', 'people', 'activity', 'backups'],
   manager: ['homes.status', 'homes.edit', 'enquiries.all', 'enquiries.erase', 'export'],
   sales: ['homes.status'],
 };
@@ -44,6 +46,17 @@ export const STAGES: { id: Stage; name: string }[] = [
   { id: 'lost', name: 'Not interested' },
 ];
 
+/** How someone came to us. All but the first are written in by the team. */
+export type Source = 'site' | 'walkin' | 'call' | 'broker' | 'referral' | 'other';
+export const SOURCES: { id: Source; name: string }[] = [
+  { id: 'site', name: 'Website' },
+  { id: 'walkin', name: 'Walk-in' },
+  { id: 'call', name: 'Phone call' },
+  { id: 'broker', name: 'Broker' },
+  { id: 'referral', name: 'Referral' },
+  { id: 'other', name: 'Another way' },
+];
+
 export interface Enquiry {
   id: number;
   createdAt: string;
@@ -57,6 +70,7 @@ export interface Enquiry {
   unitId: string | null;
   /** The page they were on. */
   page: string | null;
+  source: Source;
   stage: Stage;
   assignedTo: string | null;
   followUp: string | null;
@@ -215,6 +229,38 @@ export function withSizes<L extends Project['unitTypes'][number]['layout']>(layo
 /** What a visitor agrees to on the Book a visit form; kept with the enquiry word for word. */
 export const consentText = (d: Pick<SiteDetails, 'name' | 'wordmark'>): string =>
   `I agree that ${d.wordmark} may call, text or WhatsApp me about my visit and ${d.name}, even if my number is on the DND register. I have read the privacy notice`;
+
+/** The same for someone who said so to one of the team, who then writes them in. */
+export const consentSaid = (d: Pick<SiteDetails, 'name' | 'wordmark'>, to: string): string => `Said to ${to}: ${d.wordmark} may call, text or WhatsApp me about ${d.name}`;
+
+// ---------------------------------------------------------------- alerts and copies
+
+/** What an alert says. No names or numbers: a phone shows it while locked. */
+export interface Alert {
+  title: string;
+  body: string;
+  /** Where a tap leads. */
+  url: string;
+}
+
+/** A copy of everything, as listed. */
+export interface CopyInfo {
+  id: number;
+  at: string;
+  why: 'daily' | 'before';
+  homes: number;
+  enquiries: number;
+}
+/** What putting a copy back would change, or has changed. */
+export interface CopyEffect {
+  /** When the copy was made. */
+  made: string;
+  homes: { id: string; fields: string[] }[];
+  types: string[];
+  settings: string[];
+  /** How many enquiries that are gone come back. */
+  enquiries: number;
+}
 
 // ---------------------------------------------------------------- changing many prices at once
 

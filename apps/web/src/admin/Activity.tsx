@@ -13,7 +13,7 @@ const KINDS = [
   { value: 'settings', label: 'Settings' },
   { value: 'person', label: 'People' },
   { value: 'login', label: 'Logins' },
-  { value: 'export', label: 'Downloads' },
+  { value: 'export', label: 'Files and copies' },
 ];
 
 /** What it was done to. */

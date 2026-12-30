@@ -39,10 +39,14 @@ About 8: the privacy notice says details are kept only as long as the enquiry ne
 | **A floor** | The plan in the colours of the statuses, with each home's price and status beside it |
 | **A home** | Status, who it is held for or sold to, price, parking, other charges, GST and the total; areas; every room's size; parking spaces, furnishing, possession and private notes; and its history |
 | **Home types** | Name, beds, baths, carpet area and room sizes of the 3 BHK and 2 BHK. Every home follows its type unless it has a value of its own |
-| **Enquiries** | Every request from the site: stage, who handles it, visit, follow-up, notes and calls, the wording they agreed to. Visits by day. Marking one Booked offers to mark the home sold. "Erase this person's details" removes a person for good |
+| **Enquiries** | Every request from the site: stage, who handles it, visit, follow-up, notes and calls, the wording they agreed to. Visits by day. Marking one Booked offers to mark the home sold. "Add an enquiry" is for people who ring or walk in: how they came, and that they said yes to being called. "Erase this person's details" removes a person for good, from the backups too |
 | **Settings** | Name, address, phone, WhatsApp, RERA, places nearby, amenities, and the "imaginary project" notice |
 | **People** | Invite, change role, switch off, new password link |
 | **Activity** | Who changed what, and when. It cannot be altered or deleted, not even by the Owner |
+| **Backups** | A copy of everything each night, kept for 30 days. "Put back" first shows what would change. "Download everything" saves a file on your own computer |
+| **Your own page** | Password, phone code, and alerts on this device |
+
+**Alerts:** each person turns them on for each phone or laptop, under their own name in the menu. New enquiries then show up there even with the panel closed: the home and the day, never a name. On an iPhone the panel must first be on the home screen (Share, Add to Home Screen) and opened from there.
 
 **Excel:** "Download for Excel" gives a CSV file, which Excel opens. Change status, prices, charges or areas, save it as CSV and upload it: you see every change, and every mistake, before anything is saved.
 
@@ -57,7 +61,8 @@ About 8: the privacy notice says details are kept only as long as the enquiry ne
 | Change prices, areas, rooms and types | ✓ | ✓ | – |
 | Work on enquiries | ✓ | ✓ | Their own, and those nobody has taken |
 | Erase a person's details, download files | ✓ | ✓ | – |
-| Settings, people, activity | ✓ | – | – |
+| Add an enquiry, get alerts | ✓ | ✓ | ✓ |
+| Settings, people, activity, backups | ✓ | – | – |
 
 The server checks these on every request; hiding a button is not protection by itself.
 
@@ -69,11 +74,11 @@ The server checks these on every request; hiding a button is not protection by i
 - The Book a visit form has a limit per visitor and a hidden trap for spam. Names and phone numbers never go into the activity list.
 - If the server is off, the site shows the last copy it had, and the form says that the request could not be sent.
 
-**Backup, for now by hand:** stop the site and copy the folder `apps/api/.data`. It holds everything, buyers' details included, so keep the copy private. It is never sent to GitHub.
+**Backups.** The nightly copies are in the same database as everything else: they undo a mistake. Against losing the database itself, download a copy each month (the dashboard reminds an Owner) and keep it private, as it holds buyers' details. Putting a copy back returns homes, home types and settings to what they were; enquiries that are here stay as they are, and those that are gone come back. Logins and the activity log are not in a copy. To begin again on a new database: make the Owner's login, invite the team, then put the file back. If someone was erased after the file was made, erase them again.
 
 ## Not built
 
-Email or WhatsApp alerts, holds that end by themselves, "Price on request", automatic erasing, editing the disclaimer and privacy text, hiding a floor or home from the site, homes sold by month, online payments, buyer logins, uploading new plans or renders, several projects on one site. Each can be added without redoing this.
+Email or WhatsApp messages, holds that end by themselves, "Price on request", automatic erasing, editing the disclaimer and privacy text, hiding a floor or home from the site, homes sold by month, online payments, buyer logins, uploading new plans or renders, several projects on one site. Each can be added without redoing this.
 
 ## Going online
 
@@ -85,7 +90,11 @@ The API runs on Vercel beside the site, as a function (`api/index.mjs`, made fro
 4. Open `/admin` at the live address, make the Owner's login with that key, and add the phone code. Tables and sample homes are put in by the first visit.
 5. Real price list, statuses, RERA number and phone numbers; then switch off the imaginary-project notice in Settings. The map on the Location panel is made up too (`tools/map/imagine.py`): a real project needs a real one.
 6. A lawyer confirms the privacy notice and the consent wording (DPDP Act, 2023).
-7. Daily backups, one of them restored as a test. Test every role at the live address. Then remove the `noindex` that keeps the site out of search engines.
+7. Download a copy from Backups. Test every role at the live address. Then remove the `noindex` that keeps the site out of search engines.
+
+**Before a new version goes live** Vercel checks the types and runs every server test (`npm run check`). If one fails, the version is not put online and the last good one stays. The tests use a database of their own in memory, never the real one.
+
+**Speed.** Vercel keeps the homes and prices close to visitors and answers with them at once, without waking the database. Saving anything that shows on the site throws that copy away before the panel says "saved". If the database can't be reached, visitors still see the last copy. The nightly backup is asked for by Vercel too (`crons` in `vercel.json`, about 2 am in India).
 
 The database on a laptop and the one online are separate: homes, people and enquiries entered in one are not in the other. Online, passwords always need at least 10 characters that aren't easy to guess; on a laptop anything will do until `STRICT_PASSWORDS` in `packages/shared/src/admin.ts` is on. The limits on how often someone may ask are counted by each running copy of the function; the wait after five wrong passwords is kept in the database, so it holds for all of them.
 

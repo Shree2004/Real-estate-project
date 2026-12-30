@@ -4,11 +4,11 @@ import { ROLES, type Person, type Role, type SiteDetails } from '@re/shared';
 import type { Db } from '../db';
 import { changesOf } from './homes';
 import { email, passwordLink, personName } from './login';
-import { DETAILS, differing, former, log, parse, pick, Refusal, setting, who, type Tools } from '../core';
+import { DETAILS, differing, former, log, parse, pick, Refusal, setting, who, type Me, type Tools } from '../core';
 import { PROJECT } from '../seed';
 
 const line = (max = 200) => z.string().trim().max(max, `At most ${max} characters`);
-const Details = z
+export const Details = z
   .strictObject({
     name: line(80).min(1, 'Please enter a name'),
     tagline: line(),
@@ -31,8 +31,20 @@ const COLS = { ...DETAILS, version: 'version' };
 
 const PEOPLE = 'select id, name, email, role, active, password_hash is not null as joined, totp_on as code, last_login as "lastLogin" from users';
 
+export const details = async (t: Db, lock = '') => (await t.query<Versioned>(`select ${pick(COLS)} from projects where id = $1 ${lock}`, [PROJECT]))[0];
+
+export async function saveDetails(t: Db, me: Me, version: number, asked: z.output<typeof Details>): Promise<Versioned> {
+  const old = await details(t, 'for update');
+  if (old.version !== version) throw new Refusal(409, 'Someone else changed the settings just now', 'changed', { details: old });
+  const changes = differing<Versioned>(old, asked);
+  if (!Object.keys(changes).length) return old;
+  const set = setting(COLS, changes, 2);
+  const [d] = await t.query<Versioned>(`update projects set ${set.sql}, updated_at = now(), version = version + 1 where id = $1 returning ${pick(COLS)}`, [PROJECT, ...set.values]);
+  await log(t, me, { action: 'changed', kind: 'settings', before: former(old, changes), after: changes });
+  return d;
+}
+
 export function settingsRoutes(app: FastifyInstance, { db, now }: Tools) {
-  const details = async (t: Db, lock = '') => (await t.query<Versioned>(`select ${pick(COLS)} from projects where id = $1 ${lock}`, [PROJECT]))[0];
 
   /** What every page of the panel needs: the towers, and who enquiries can go to. */
   app.get('/base', async () => ({
@@ -41,18 +53,9 @@ export function settingsRoutes(app: FastifyInstance, { db, now }: Tools) {
     team: await db.query('select id, name, active from users order by name'),
   }));
 
-  app.patch('/details', { config: { may: 'settings' } }, async (req) => {
+  app.patch('/details', { config: { may: 'settings', shown: true } }, async (req) => {
     const b = parse(z.object({ version: z.int(), changes: Details }), req.body);
-    return db.tx(async (t) => {
-      const old = await details(t, 'for update');
-      if (old.version !== b.version) throw new Refusal(409, 'Someone else changed the settings just now', 'changed', { details: old });
-      const changes = differing<Versioned>(old, b.changes);
-      if (!Object.keys(changes).length) return old;
-      const set = setting(COLS, changes, 2);
-      const [d] = await t.query<Versioned>(`update projects set ${set.sql}, updated_at = now(), version = version + 1 where id = $1 returning ${pick(COLS)}`, [PROJECT, ...set.values]);
-      await log(t, who(req), { action: 'changed', kind: 'settings', before: former(old, changes), after: changes });
-      return d;
-    });
+    return db.tx((t) => saveDetails(t, who(req), b.version, b.changes));
   });
 
   // ------------------------------------------------------------ people

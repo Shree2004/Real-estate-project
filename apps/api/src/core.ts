@@ -32,7 +32,27 @@ export interface Tools {
   secure: boolean;
   /** Asked of whoever makes the first Owner login; not needed on this computer. */
   setupKey: string | null;
+  /** What the site shows has changed: a copy of it kept on the way to visitors is out of date. */
+  changed?: () => Promise<void>;
+  /** Lets work go on after the answer has been sent, where the host would otherwise stop. */
+  later?: (work: Promise<unknown>) => void;
+  /** Hands an alert to a browser's own service; its answer, as an HTTP status. */
+  push?: Push;
 }
+
+export interface Device {
+  id: number;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+export type Push = (to: Device, text: string, keys: { publicKey: string; privateKey: string; site: string }) => Promise<number>;
+
+/** Not waited for; what goes wrong is only noted. */
+export const later = (o: Tools, work: Promise<unknown>) => {
+  const quiet = work.catch((e: Error) => console.error('Something left for later failed:', e.message));
+  if (o.later) o.later(quiet);
+};
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -45,6 +65,8 @@ declare module 'fastify' {
     early?: boolean;
     /** The right it takes. */
     may?: Action;
+    /** Changes what the site shows. */
+    shown?: boolean;
   }
 }
 

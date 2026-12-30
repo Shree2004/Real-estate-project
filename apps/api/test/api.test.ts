@@ -4,11 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { assemble, kingHeights, type AdminHome, type Enquiry, type Role, type SiteData } from '@re/shared';
+import { assemble, kingHeights, type AdminHome, type Alert, type CopyEffect, type CopyInfo, type Enquiry, type Role, type SiteData } from '@re/shared';
 import { buildApp } from '../src/app';
 import { memoryDb, migrate, openDb, type Db } from '../src/db';
 import { seed } from '../src/seed';
 import { codeAt, stepAt, weakPassword } from '../src/security';
+
+// These also run where a new version is built (vercel.json), and there the real database is named in
+// the settings. They must never open it.
+delete process.env.DATABASE_URL;
 
 // Made-up people, for these tests alone.
 const PASS = 'Teak-Lantern-48';
@@ -17,6 +21,13 @@ let clock = Date.parse('2027-01-13T06:00:00Z');
 let db: Db;
 let app: FastifyInstance;
 const routes: { method: string; url: string; open: boolean }[] = [];
+/** How often the host was told to forget its copy of the homes. */
+let forgotten = 0;
+const rung: { to: string; site: string; alert: Alert }[] = [];
+/** What the browsers' services answer, by address. */
+const answers: Record<string, number> = {};
+let waiting: Promise<unknown>[] = [];
+const settle = async () => void (await Promise.all(waiting.splice(0)));
 
 class Visitor {
   cookie = '';
@@ -60,9 +71,21 @@ before(async () => {
   db = await memoryDb();
   await migrate(db);
   await seed(db);
-  app = await buildApp({ db, now: () => clock, secure: true, setupKey: 'the-key-of-the-tests', limit: false, site: 'https://www.site.example', onRoute: (method, url, open) => routes.push({ method, url, open }) });
+  app = await buildApp({
+    db,
+    now: () => clock,
+    secure: true,
+    setupKey: 'the-key-of-the-tests',
+    limit: false,
+    site: 'https://www.site.example',
+    changed: async () => void forgotten++,
+    later: (work) => waiting.push(work),
+    push: async (to, text, { site }) => (rung.push({ to: to.endpoint, site, alert: JSON.parse(text) }), answers[to.endpoint] ?? 201),
+    onRoute: (method, url, open) => routes.push({ method, url, open }),
+  });
 });
 after(async () => {
+  await settle();
   await app.close();
   await db.close();
 });
@@ -256,6 +279,25 @@ describe('the website', () => {
     assert.equal(data.units.find((u) => u.id === '2803')!.status, 'sold');
     for (const secret of ['Buyer Name', 'Secret note', '777777', '@test.invalid', 'version']) assert.ok(!r.text.includes(secret), secret);
   });
+  test('the host may keep it, and forgets it with every change that shows, before the answer', async () => {
+    const { headers } = await app.inject({ url: '/api/public/project' });
+    assert.deepEqual([headers['cache-control'], headers['vercel-cache-tag'], headers['set-cookie']], ['no-cache', 'project', undefined]);
+    assert.match(String(headers['vercel-cdn-cache-control']), /s-maxage=3600.*stale-if-error/);
+    const told = async (work: () => Promise<{ status: number }>) => {
+      const [n, { status }] = [forgotten, await work()];
+      return [status, forgotten - n];
+    };
+    const h = await home('601');
+    const changes = { status: h.status === 'sold' ? 'hold' : 'sold' };
+    assert.deepEqual(await told(() => sales.patch('/admin/homes/601', { version: h.version, changes })), [200, 1]);
+    assert.deepEqual(await told(() => sales.patch('/admin/homes/601', { version: h.version, changes })), [409, 0]);
+    assert.deepEqual(await told(() => manager.post('/admin/homes/many', { items: [{ id: '601', version: h.version + 1, changes: { status: h.status } }] })), [200, 1]);
+    const { details } = (await owner.get('/admin/base')).body;
+    assert.deepEqual(await told(() => owner.patch('/admin/details', { version: details.version, changes: {} })), [200, 1]);
+    const [type] = (await owner.get('/admin/types')).body;
+    assert.deepEqual(await told(() => owner.patch(`/admin/types/${type.id}`, { version: type.version, changes: {} })), [200, 1]);
+    assert.deepEqual(await told(() => owner.get('/admin/homes')), [200, 0]);
+  });
   test('looks as before once put together', () => {
     const p = kingHeights;
     const same = assemble(p, {
@@ -349,6 +391,174 @@ describe('enquiries', () => {
     assert.equal((await sales.post(`/admin/enquiries/${e.id}/erase`)).status, 403);
     assert.equal((await owner.post(`/admin/enquiries/${e.id}/erase`)).body.erased, 2);
     for (const table of ['enquiries', 'enquiry_notes', 'activity']) assert.ok(!/Asha|0000 00001|with family/.test(JSON.stringify(await db.query(`select * from ${table}`))), table);
+  });
+});
+
+describe('written in by the team', () => {
+  const walkIn = (over: object = {}) => ({ name: 'Nila Test', phone: '90000 00077', source: 'walkin', unitId: '2801', visitDay: null, note: 'Wants a high floor', agreed: true, ...over });
+  test('a walk-in goes to whoever writes them in, with how they came and what they said yes to', async () => {
+    const r = await sales.post('/admin/enquiries', walkIn());
+    assert.deepEqual([r.status, r.body.source, r.body.stage, r.body.assignedTo, r.body.unitId], [200, 'walkin', 'visited', ids.Sam, '2801']);
+    assert.ok(r.body.lastContactAt);
+    const full = (await owner.get(`/admin/enquiries/${r.body.id}`)).body;
+    assert.match(full.consent.text, /^Said to Sam: .* may call, text or WhatsApp me about /);
+    assert.deepEqual([full.notes[0].body, full.notes[0].by], ['Wants a high floor', 'Sam']);
+    assert.ok(!(await owner.get('/admin/activity?kind=enquiry')).text.includes('Nila'), 'the log has no names');
+    assert.match((await owner.get('/admin/enquiries.csv')).text, /Nila Test,90000 00077,Walk-in,/);
+  });
+  test('where they stand follows from how they came', async () => {
+    const stage = async (over: object) => (await sales.post('/admin/enquiries', walkIn(over))).body.stage;
+    assert.deepEqual([await stage({ source: 'call' }), await stage({ source: 'broker' }), await stage({ source: 'call', visitDay: '2027-02-01' })], ['called', 'new', 'visit']);
+  });
+  test('without a yes, a name, a real number or a real home: refused in words', async () => {
+    for (const [over, says] of [[{ agreed: false }, /ask whether/], [{ name: '' }, /name/], [{ phone: '123' }, /phone/], [{ source: 'site' }, /how they came/], [{ unitId: '9999' }, /no home 9999/]] as [object, RegExp][]) {
+      const r = await sales.post('/admin/enquiries', walkIn(over));
+      assert.equal(r.status, 400);
+      assert.match(r.body.error, says);
+    }
+  });
+});
+
+describe('alerts', () => {
+  const browser = (n: string) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM', auth: 'tBHItJI5svbpez7KI4CCXg' } });
+  test('only to the services of the browser makers', async () => {
+    for (const endpoint of ['https://site.example/x', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.site.example/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x', 'nonsense'])
+      assert.equal((await sales.post('/admin/alerts', { ...browser('a'), endpoint })).status, 400, endpoint);
+    assert.equal((await buyer.post('/admin/alerts', browser('a'))).status, 401);
+  });
+  test('a new enquiry rings on every device that asked, and names nobody', async () => {
+    assert.match((await sales.get('/admin/alerts')).body.key, /^[\w-]{87}$/);
+    assert.equal((await sales.get('/admin/alerts')).body.key, (await owner.get('/admin/alerts')).body.key);
+    await sales.post('/admin/alerts', browser('sam'));
+    await sales.post('/admin/alerts', browser('sam'));
+    await owner.post('/admin/alerts', browser('oona'));
+    assert.deepEqual((await sales.get('/admin/alerts')).body.on, [browser('sam').endpoint]);
+    rung.length = 0;
+    clock += 6 * MIN;
+    await buyer.post('/public/enquiries', visit({ name: 'Kiran Test', phone: '9000000055' }));
+    await settle();
+    assert.deepEqual(rung.map((r) => r.to.split('/').pop()).sort(), ['oona', 'sam']);
+    assert.deepEqual([rung[0].alert.title, rung[0].alert.body, rung[0].site], ['New enquiry', 'Home 2801, would like to visit on Wed, 20 Jan', 'https://www.site.example']);
+    assert.match(rung[0].alert.url, /^\/admin\/enquiries\/\d+$/);
+    // Sent twice by a double tap: one enquiry, one alert.
+    await buyer.post('/public/enquiries', visit({ name: 'Kiran Test', phone: '9000000055' }));
+    await settle();
+    assert.equal(rung.length, 2);
+  });
+  test('a device that is gone is forgotten; one that only fails today is not', async () => {
+    answers[browser('sam').endpoint] = 410;
+    answers[browser('oona').endpoint] = 500;
+    assert.equal((await owner.post('/admin/alerts/test')).status, 502);
+    assert.equal((await sales.post('/admin/alerts/test')).status, 502);
+    assert.deepEqual([(await sales.get('/admin/alerts')).body.on.length, (await owner.get('/admin/alerts')).body.on.length], [0, 1]);
+    for (const k of Object.keys(answers)) delete answers[k];
+  });
+  test('the same browser rings for whoever turned it on last, and for nobody once off', async () => {
+    await sales.post('/admin/alerts', browser('oona'));
+    assert.deepEqual([(await sales.get('/admin/alerts')).body.on.length, (await owner.get('/admin/alerts')).body.on.length], [1, 0]);
+    await owner.post('/admin/alerts/off', { endpoint: browser('oona').endpoint });
+    assert.equal((await sales.get('/admin/alerts')).body.on.length, 1, 'another person cannot turn it off');
+    assert.equal((await sales.post('/admin/alerts/test')).body.sent, 1);
+    await sales.post('/admin/alerts/off', { endpoint: browser('oona').endpoint });
+    assert.equal((await sales.get('/admin/alerts')).body.on.length, 0);
+  });
+});
+
+describe('copies', () => {
+  const list = async () => (await owner.get('/admin/copies')).body as { copies: CopyInfo[]; file: string | null };
+  const file = async () => (await app.inject({ url: '/api/admin/copies/file', headers: { cookie: owner.cookie } })).rawPayload.toString('base64');
+  test('are for Owners', async () => {
+    for (const v of [manager, sales]) for (const url of ['/admin/copies', '/admin/copies/file']) assert.equal((await v.get(url)).status, 403);
+    assert.equal((await manager.post('/admin/copies/put-back', { id: 1 })).status, 403);
+  });
+  test('one a day, for a month', async () => {
+    clock += 24 * 60 * MIN;
+    await db.query('delete from copies');
+    for (let i = 0; i < 3; i++) assert.deepEqual((await buyer.get('/public/daily')).body, { ok: true });
+    await owner.post('/admin/login', { email: 'oona@test.invalid', password: PASS, code: code() });
+    const { copies } = await list();
+    assert.deepEqual([copies.length, copies[0].why, copies[0].homes], [1, 'daily', 222]);
+    await db.query("insert into copies (project_id, at, day, why, homes, enquiries, body) select project_id, at - interval '40 days', day - 40, why, homes, enquiries, body from copies");
+    clock += 24 * 60 * MIN;
+    await buyer.get('/public/daily');
+    await owner.post('/admin/login', { email: 'oona@test.invalid', password: PASS, code: code() });
+    assert.equal((await list()).copies.length, 2, 'the one from 40 days ago is gone');
+    // (Two days on, everyone has to log in again.)
+    await manager.post('/admin/login', { email: 'mira@test.invalid', password: 'Cedar-Harbour-77' });
+    await sales.post('/admin/login', { email: 'sam@test.invalid', password: PASS });
+  });
+  test('a mistake is undone, after a look at what that changes, and that too can be undone', async () => {
+    const { id } = (await list()).copies[0];
+    const [h, type, { details }] = [await home('701'), (await owner.get('/admin/types')).body[0], (await owner.get('/admin/base')).body];
+    await owner.patch('/admin/homes/701', { version: h.version, changes: { price: 1000, notes: 'Oops' } });
+    await owner.patch(`/admin/types/${type.id}`, { version: type.version, changes: { carpetArea: type.carpetArea + 9 } });
+    await owner.patch('/admin/details', { version: details.version, changes: { tagline: 'Oops' } });
+    const enquiry = ((await owner.get('/admin/enquiries')).body as Enquiry[])[0];
+    await owner.post(`/admin/enquiries/${enquiry.id}/notes`, { kind: 'note', body: 'After the copy' });
+    const look = (await owner.post('/admin/copies/look', { id })).body as CopyEffect;
+    assert.deepEqual([look.homes, look.types, look.settings, look.enquiries], [[{ id: '701', fields: ['price', 'notes'] }], [type.name], ['tagline'], 0]);
+    assert.equal((await home('701')).price, 1000, 'looking changes nothing');
+    const n = forgotten;
+    assert.deepEqual((await owner.post('/admin/copies/put-back', { id })).body, look);
+    assert.equal(forgotten, n + 1, 'the site shows it at once');
+    const back = await home('701');
+    assert.deepEqual([back.price, back.notes], [h.price, h.notes]);
+    assert.equal((await owner.get('/admin/base')).body.details.tagline, details.tagline);
+    assert.equal((await owner.get(`/admin/enquiries/${enquiry.id}`)).body.notes[0].body, 'After the copy', 'newer work on enquiries stays');
+    assert.deepEqual((await owner.get('/admin/homes/701/history')).body[0].after.price, h.price);
+    const before = (await list()).copies.find((c) => c.why === 'before')!;
+    await owner.post('/admin/copies/put-back', { id: before.id });
+    assert.equal((await home('701')).price, 1000);
+    await owner.post('/admin/copies/put-back', { id });
+  });
+  test('the file fills a new, empty database: homes, settings, enquiries, notes and who had them', async () => {
+    const h = await home('702');
+    await owner.patch('/admin/homes/702', { version: h.version, changes: { price: 12345000, status: 'hold', statusNote: 'For the Test family', rooms: { Living: [150, 200] } } });
+    const body = await file();
+    assert.ok((await list()).file);
+    const text = JSON.stringify(JSON.parse((await import('node:zlib')).gunzipSync(Buffer.from(body, 'base64')).toString()));
+    assert.ok(!/argon2|totp|token|privateKey|"password/i.test(text), 'no logins in it');
+    const d = await memoryDb();
+    await migrate(d);
+    await seed(d);
+    const other = await buildApp({ db: d, now: () => clock, secure: true, setupKey: 'the-key-of-the-tests', limit: false });
+    const ask = async (method: 'GET' | 'POST', url: string, cookie: string, payload?: object) => other.inject({ method, url: `/api/admin${url}`, headers: { cookie }, payload });
+    const first = await ask('POST', '/setup', '', { name: 'Oona', email: 'oona@test.invalid', password: PASS, key: 'the-key-of-the-tests' });
+    const cookie = `re_admin=${first.cookies[0].value}`;
+    const { secret: own } = (await ask('POST', '/code/start', cookie)).json();
+    await ask('POST', '/code/confirm', cookie, { code: codeAt(own, stepAt(clock)) });
+    const r = await ask('POST', '/copies/put-back', cookie, { file: body });
+    assert.equal(r.statusCode, 200, r.body);
+    const strip = (rows: Record<string, unknown>[]) => rows.map(({ version: _v, updatedAt: _u, ...x }) => x);
+    assert.deepEqual(strip((await ask('GET', '/homes', cookie)).json()), strip((await owner.get('/admin/homes')).body));
+    const same = (rows: Enquiry[]) => rows.map(({ id: _i, version: _v, assignedTo: _a, ...e }) => e);
+    assert.deepEqual(same((await ask('GET', '/enquiries', cookie)).json()), same((await owner.get('/admin/enquiries')).body));
+    const notes = (on: Db) => on.query('select at, kind, body from enquiry_notes order by at, body');
+    assert.deepEqual(await notes(d), await notes(db));
+    // Once more: nothing comes twice. And the next enquiry gets a number of its own.
+    assert.deepEqual((await ask('POST', '/copies/look', cookie, { file: body })).json(), { ...r.json(), homes: [], types: [], settings: [], enquiries: 0 });
+    assert.equal((await other.inject({ method: 'POST', url: '/api/public/enquiries', payload: visit({ phone: '9000000099' }) })).statusCode, 200);
+    await other.close();
+    await d.close();
+  });
+  test('any other file is refused in words', async () => {
+    for (const x of ['', 'hello', JSON.stringify({ of: 'real-estate-copy' }), '\u001f\u008bnot gzip'])
+      assert.equal((await owner.post('/admin/copies/look', { file: Buffer.from(x).toString('base64') })).body.error, 'This is not a copy made by this panel, or it is damaged');
+    assert.equal((await owner.post('/admin/copies/look', { id: 999999 })).status, 404);
+  });
+  test('someone who is erased leaves the copies too, and does not come back with them', async () => {
+    const e = ((await owner.get('/admin/enquiries')).body as Enquiry[]).find((x) => x.name === 'Nila Test')!;
+    await db.query('delete from copies');
+    await buyer.get('/public/daily');
+    const { gunzipSync } = await import('node:zlib');
+    const inCopies = async () => (await db.query<{ body: Uint8Array }>('select body from copies')).map((c) => gunzipSync(c.body).toString()).join();
+    assert.ok((await inCopies()).includes('Nila Test') && (await inCopies()).includes('Wants a high floor'));
+    await owner.post(`/admin/enquiries/${e.id}/erase`);
+    const now = await inCopies();
+    assert.ok(!/Nila|90000 00077|high floor/.test(now) && now.includes('Kiran Test'), 'only that person');
+    const { id } = (await list()).copies[0];
+    await owner.post('/admin/copies/put-back', { id });
+    assert.ok(!(await owner.get('/admin/enquiries')).text.includes('Nila'));
   });
 });
 

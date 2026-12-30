@@ -4,7 +4,8 @@ The server behind the site and the admin panel: Fastify and Postgres. What the p
 
 ```bash
 npm run dev                                       # from the root: the site and this, together
-npm test                                          # about 10 seconds, on a database in memory
+npm test                                          # about 15 seconds, on a database in memory
+npm run check                                     # types and tests: Vercel runs this before each new version
 npm run reset-login -w @re/api -- someone@email   # an Owner who lost phone and spare codes; stop the site first
 ```
 
@@ -19,6 +20,6 @@ It needs no settings on a laptop. The data is then in `.data/db`, kept by [PGlit
 | `src/security.ts` | Passwords, sessions, phone codes |
 | `src/vercel.ts` | The same server as a Vercel function; `npm run build` bundles it for `/api/index.mjs` |
 | `src/app.ts` | The server: origin check, login and role for each route, errors |
-| `src/routes/` | `public` (the site), `login`, `homes`, `enquiries`, `settings` |
+| `src/routes/` | `public` (the site), `login`, `homes`, `enquiries`, `settings`, `alerts` (to phones and laptops), `copies` (backups) |
 
 Every route under `/api/admin` needs a login, unless it is on the short list of open ones that the tests check. Roles and what they may do are in `packages/shared/src/admin.ts`, which the panel reads too. Money is whole rupees and room sizes are whole inches.

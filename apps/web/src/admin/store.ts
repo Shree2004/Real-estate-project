@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { AdminHome, AdminType, Role, SiteDetails } from '@re/shared';
+import { alertsOff } from './alerts';
 import { ApiError, get, inTurn, patch, post, saveOver, whenLoggedOut } from './api';
 import { typed, without, type Typed } from './typing';
 
@@ -87,23 +88,40 @@ export async function load() {
   set((s) => ({ homes, drafts: still(s.drafts, homes), types, ...base, fresh: fresh.count, looked: s.looked + 1, loaded: true }));
 }
 
-/** Looks again now and then, and on coming back to the tab. */
+const REST = 10 * 60_000;
+const SIGNS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
+/**
+ * Looks again now and then, and on coming back to the tab. With nobody at the desk for ten minutes it
+ * rests until someone is: a page left open would keep the database awake all day.
+ */
 export function watch() {
   let asked = Date.now();
+  let used = Date.now();
   const look = async () => {
-    if (document.visibilityState !== 'visible' || Date.now() - asked < 15_000) return;
+    if (document.visibilityState !== 'visible' || Date.now() - asked < 15_000 || Date.now() - used > REST) return;
     asked = Date.now();
     await load().catch(() => {});
   };
+  const sign = () => {
+    const back = Date.now() - used > REST;
+    used = Date.now();
+    if (back) void look();
+  };
   const every = setInterval(look, 30_000);
+  window.addEventListener('focus', sign);
   window.addEventListener('focus', look);
+  for (const s of SIGNS) window.addEventListener(s, sign, { passive: true });
   return () => {
     clearInterval(every);
+    window.removeEventListener('focus', sign);
     window.removeEventListener('focus', look);
+    for (const s of SIGNS) window.removeEventListener(s, sign);
   };
 }
 
 export async function logout() {
+  // The next one at this device has nothing to do with this person's alerts.
+  await alertsOff().catch(() => {});
   await post('/logout').catch(() => {});
   set({ me: null, loaded: false, drafts: {}, homes: [], notice: '' });
 }
