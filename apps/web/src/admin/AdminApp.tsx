@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { can, type Action } from '@re/shared';
-import { wordsOf } from './api';
+import { ApiError, wordsOf } from './api';
 import { Account } from './Account';
 import { Activity } from './Activity';
 import { Dashboard } from './Dashboard';
@@ -186,10 +186,10 @@ function Desk() {
 export default function AdminApp() {
   const { me, setup } = useDesk();
   const { pathname, hash } = useLocation();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<false | { missing?: string }>(false);
   const begin = () => {
     setFailed(false);
-    start().catch(() => setFailed(true));
+    start().catch((e) => setFailed({ missing: e instanceof ApiError && e.code === 'not-connected' ? e.message : undefined }));
   };
   useEffect(begin, []);
   useEffect(() => {
@@ -199,7 +199,7 @@ export default function AdminApp() {
   }, [me]);
   // Another link in the same tab is another person.
   if (/^\/admin\/join\/?$/.test(pathname)) return <Join key={hash} />;
-  if (failed) return <Unreachable retry={begin} />;
+  if (failed) return <Unreachable retry={begin} missing={failed.missing} />;
   if (me === undefined) return <div className="desk h-full" />;
   if (!me) return setup ? <Setup /> : <Login />;
   if (me.needsCode) return <CodeSetup />;

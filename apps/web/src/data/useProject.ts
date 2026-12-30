@@ -4,7 +4,7 @@ import { kingHeights, assemble, publicProject, type Project, type SiteData } fro
 /**
  * Where the site's words, prices and availability come from:
  *  live  the API answered
- *  none  this copy of the site has no API (only pages answer there): the sample project
+ *  none  this copy of the site has no API, or no database behind it yet: the sample project
  *  down  there should be one, but it doesn't answer: the last copy kept here, or the sample
  */
 type Source = 'asking' | 'live' | 'none' | 'down';
@@ -34,7 +34,8 @@ export async function refresh() {
   clearTimeout(again);
   try {
     const r = await fetch('/api/public/project', { signal: AbortSignal.timeout(8000) });
-    if (r.ok && !r.headers.get('content-type')?.includes('json')) {
+    const json = r.headers.get('content-type')?.includes('json');
+    if (r.ok ? !json : json && (await r.clone().json()).code === 'not-connected') {
       last = '';
       localStorage.removeItem(KEPT);
       return useSite.setState({ project: sample, source: 'none', ready: true });

@@ -69,16 +69,18 @@ after(async () => {
 
 describe('before anyone has a login', () => {
   test('the first Owner needs the set-up key and a password', async () => {
-    assert.deepEqual((await buyer.get('/admin/start')).body, { me: null, setup: true, key: true });
+    assert.deepEqual((await buyer.get('/admin/start')).body, { me: null, setup: true, key: true, strict: true });
     const me = { name: 'Oona', email: 'Oona@test.invalid', password: PASS };
     assert.equal((await buyer.post('/admin/setup', me)).status, 403);
     assert.equal((await buyer.post('/admin/setup', { ...me, password: '', key: 'the-key-of-the-tests' })).status, 400);
+    // Online (secure) a password must be hard to guess.
+    assert.equal((await buyer.post('/admin/setup', { ...me, password: 'short', key: 'the-key-of-the-tests' })).body.error, 'Use at least 10 characters');
     const r = await owner.post('/admin/setup', { ...me, key: 'the-key-of-the-tests' });
     assert.equal(r.status, 200, r.text);
     assert.equal(r.body.me.needsCode, true);
     assert.ok(r.set!.httpOnly && r.set!.secure && r.set!.sameSite === 'Strict' && r.set!.path === '/api');
   });
-  test('any password will do for now; the strict rule waits for its switch', () => {
+  test('any password will do on this computer; the strict rule says why one will not', () => {
     for (const password of ['1', 'short', 'aaaaaaaaaaaaa', 'password1234', 'oona-likes-tea']) {
       assert.equal(weakPassword(password, ['oona']), null, password);
       assert.ok(weakPassword(password, ['oona'], true), password);
@@ -167,7 +169,8 @@ describe('getting in', () => {
     const other = new Visitor();
     await other.post('/admin/login', { email: 'mira@test.invalid', password: PASS });
     assert.equal((await manager.post('/admin/password', { current: 'wrong', next: 'Cedar-Harbour-77' })).status, 400);
-    assert.equal((await manager.post('/admin/password', { current: PASS, next: '7' })).status, 200);
+    assert.equal((await manager.post('/admin/password', { current: PASS, next: '7' })).status, 400);
+    assert.equal((await manager.post('/admin/password', { current: PASS, next: 'Cedar-Harbour-77' })).status, 200);
     assert.equal((await other.get('/admin/homes')).status, 401);
     assert.equal((await manager.get('/admin/homes')).status, 200);
   });
@@ -300,7 +303,7 @@ describe('enquiries', () => {
   test('the dashboard counts by week and lists what waits', async () => {
     clock += 26 * 60 * MIN;
     await owner.post('/admin/login', { email: 'oona@test.invalid', password: PASS, code: code() });
-    await manager.post('/admin/login', { email: 'mira@test.invalid', password: '7' });
+    await manager.post('/admin/login', { email: 'mira@test.invalid', password: 'Cedar-Harbour-77' });
     await sales.post('/admin/login', { email: 'sam@test.invalid', password: PASS });
     const d = (await owner.get('/admin/dashboard')).body;
     assert.equal(d.weeks.reduce((n: number, w: { count: number }) => n + w.count, 0), 3);

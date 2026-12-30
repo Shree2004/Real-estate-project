@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError, post, wordsOf } from './api';
 import { ROLE_NAME } from './format';
-import { CodeSteps, PASSWORD_HINT, PASSWORD_MIN } from './Gate';
+import { CodeSteps, usePasswordRule } from './Gate';
 import { logout, say, start, useDesk } from './store';
 import { Button, Card, Dialog, Field, H2, Input, Page, Wrong } from './ui';
 
@@ -11,6 +11,7 @@ export function Account() {
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState<{ field?: string; text: string } | null>(null);
   const [pairing, setPairing] = useState(false);
+  const rule = usePasswordRule();
   return (
     <Page title={me.name} note={`${ROLE_NAME[me.role]}, ${me.email}`}>
       <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -39,8 +40,8 @@ export function Account() {
             <Field label="Current password" wrong={wrong?.field === 'current' ? wrong.text : undefined}>
               {(id) => <Input id={id} name="current" type="password" required autoComplete="current-password" />}
             </Field>
-            <Field label="New password" hint={PASSWORD_HINT} wrong={wrong?.field === 'next' ? wrong.text : undefined}>
-              {(id) => <Input id={id} name="next" type="password" required minLength={PASSWORD_MIN} autoComplete="new-password" />}
+            <Field label="New password" hint={rule.hint} wrong={wrong?.field === 'next' ? wrong.text : undefined}>
+              {(id) => <Input id={id} name="next" type="password" required minLength={rule.least} autoComplete="new-password" />}
             </Field>
             <Wrong>{wrong && !wrong.field ? wrong.text : ''}</Wrong>
             <Button type="submit" busy={busy}>

@@ -14,8 +14,8 @@ import { floorSummary, type EstateView, type Point, type Project, type TimeOfDay
 import { Elevator } from '@lucasmarkes/hairline/react';
 import type { Levels } from '../LevelScale';
 import { FloorCard } from './FloorCard';
-import { extent, floorCentre, floorEnd, pick, project as see, TIMES, toWorld, type Pose, type Vec3 } from './scene';
-import { useHeroAssets, type LayerRect } from './useHeroAssets';
+import { extent, floorCentre, floorEnd, pick, project as see, TIMES, toWorld, type Estate, type Pose, type Vec3 } from './scene';
+import { sceneryFile, useHeroAssets, type HeroData, type LayerRect } from './useHeroAssets';
 
 /**
  * The front page: both towers in 3D (see towerGL.ts) between the sky and the gardens of the
@@ -39,6 +39,8 @@ interface Props {
   time: TimeOfDay;
   hovered: number | null;
   onHover: (floor: number | null) => void;
+  /** The time of day in the picture, once it has loaded. */
+  onTime?: (time: TimeOfDay) => void;
   /** Called when the fly-in has finished. */
   onEnterFloor: (floor: number) => void;
   onZoomStart?: () => void;
@@ -75,6 +77,11 @@ const HOVER_ZOOM = 1.22;
 const ORBIT = { x: 19, z: 4.5 };
 /** Trees shift against the camera's move and the sky a little with it: px per metre, per 1000 px of frame. */
 const DRIFT = { sky: 0.3, fg: -0.8 };
+
+/** How far the scenery strays sideways as the camera moves (DRIFT, turning, the clouds), frame widths. */
+const STRAY = 0.07;
+/** Up to this many screen pixels per frame width a phone's strip of the scenery (1700) looks as sharp as the whole. */
+const STRIP_DETAIL = 2100;
 
 /** Phones: how much of the stage a floor's details take along the bottom, px. Floors lower than that are lifted clear. */
 const DETAILS = 300;
@@ -174,18 +181,12 @@ interface Flight {
 }
 
 export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
-  { project, tower, time, hovered, onHover, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, inset, compact, quiet = false, onLevels, views, viewIndex, onTowerClick, onEmptyClick },
+  { project, tower, time, hovered, onHover, onTime, onEnterFloor, onZoomStart, onZoomEnd, returnFrom, mobileTop = 84, inset, compact, quiet = false, onLevels, views, viewIndex, onTowerClick, onEmptyClick },
   ref,
 ) {
   const assets = tower.elevation.assets;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const moving = useRef<() => boolean>(() => false);
-  const { data, shown, error, flat, gl } = useHeroAssets(assets, time, canvasRef, moving);
-  const ready = shown !== null;
-  const estate = data?.estate;
-  const towers = project.towers;
-  const reduced = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
-
   // The stage fills its parent; measure that, not the window.
   const [size, setSize] = useState(() => ({ vw: window.innerWidth, vh: window.innerHeight }));
   const rootEl = useRef<HTMLDivElement | null>(null);
@@ -202,6 +203,24 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     observer.current = new ResizeObserver(measure);
     observer.current.observe(node);
   }, []);
+  const towers = project.towers;
+  // Every view frames the first tower's way, so nothing jumps when the camera arrives at another.
+  const layoutFor = (e?: Estate) => computeLayout(size.vw, size.vh, e ? extent(e, towers[0].id) : { roof: 0.12, width: 0.26, centre: 0.35 }, mobileTop, compact, inset);
+  /** Whether a phone's strip of the scenery reaches past both sides of the page at every view, and is sharp enough. */
+  const strip = ({ manifest, estate: e }: HeroData) => {
+    const { F } = layoutFor(e);
+    const { x, w } = manifest.phone.sky;
+    const centres = views.map((v) => extent(e, v.towerId).centre);
+    const half = size.vw / 2 / F + STRAY;
+    return F * window.devicePixelRatio <= STRIP_DETAIL && Math.min(...centres) - half >= x && Math.max(...centres) + half <= x + w;
+  };
+  const { data, scenery, held, error, flat, gl } = useHeroAssets(assets, time, canvasRef, moving, strip);
+  const shown = scenery?.time ?? null;
+  const ready = shown !== null;
+  useEffect(() => void (shown && onTime?.(shown)), [shown, onTime]);
+  const estate = data?.estate;
+  const reduced = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, []);
+
   useEffect(() => () => observer.current?.disconnect(), []);
   /** Viewport point → stage point. */
   const local = (clientX: number, clientY: number): Point => {
@@ -209,11 +228,8 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
     return r ? [clientX - r.left, clientY - r.top] : [clientX, clientY];
   };
 
-  // Every view frames the first tower's way, so nothing jumps when the camera arrives at another.
-  const L = useMemo(
-    () => computeLayout(size.vw, size.vh, estate ? extent(estate, towers[0].id) : { roof: 0.12, width: 0.26, centre: 0.35 }, mobileTop, compact, inset),
-    [size, estate, towers, mobileTop, compact, inset],
-  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const L = useMemo(() => layoutFor(estate), [size, estate, towers, mobileTop, compact, inset]);
   const layoutRef = useRef(L);
   layoutRef.current = L;
 
@@ -623,27 +639,30 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
   // The sky must reach both sides of the page at every view: widened about the horizon if it falls short.
   const skyFit = (): CSSProperties | undefined => {
     if (!data || !estate) return undefined;
-    if (L.mobile) return L.Y0 > 0 ? { transform: `scale(${((L.Y0 + L.F) / L.F).toFixed(4)})`, transformOrigin: `50% ${L.Y0 + L.F}px` } : undefined;
     const { x, w } = data.manifest.sky;
     const mid = L.vw / 2;
     const spare = 40;
     const need = Math.max(1, (mid + spare) / (mid - (L.X0 + x * L.F)), (mid + spare + Math.max(...pans) * L.F) / (L.X0 + (x + w) * L.F - mid));
+    // Phones: it must reach the top as well (and on one held upright that is all it takes).
+    const tall = L.mobile ? (L.Y0 + L.F) / L.F : 1;
+    if (tall > need) return { transform: `scale(${tall.toFixed(4)})`, transformOrigin: `50% ${L.Y0 + L.F}px` };
     return need > 1 ? { transform: `scale(${need.toFixed(4)})`, transformOrigin: `${mid}px ${L.Y0 + (estate.camera.horizon / estate.camera.frame) * L.F}px` } : undefined;
   };
 
   const moves = 'absolute inset-0 origin-top-left will-change-transform';
   /** One layer of the scenery at each time of day, the one on show faded in over the others. */
-  const pictures = (name: string, style: CSSProperties) =>
-    TIMES.map((t) => (
-      <img
-        key={t}
-        src={`${assets}/${name}-${t}.webp`}
-        alt=""
-        draggable={false}
-        loading={t === shown ? 'eager' : 'lazy'}
-        style={{ ...style, opacity: t === shown ? 1 : 0, transition: 'opacity 1.2s ease' }}
-      />
-    ));
+  const pictures = (layer: 'sky' | 'fg', style: (strip: boolean) => CSSProperties) =>
+    [...held]
+      .sort((a, b) => TIMES.indexOf(a.time) - TIMES.indexOf(b.time))
+      .map((s) => (
+        <img
+          key={sceneryFile(layer, s)}
+          src={`${assets}/${sceneryFile(layer, s)}`}
+          alt=""
+          draggable={false}
+          style={{ ...style(s.strip), opacity: s.time === shown && s.strip === scenery?.strip ? 1 : 0, transition: 'opacity 1.2s ease' }}
+        />
+      ));
 
   return (
     <div
@@ -664,7 +683,7 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
         <>
           <div ref={skyRef} className={moves}>
             <div className="absolute inset-0" style={skyFit()}>
-              {pictures('sky', rectStyle(data.manifest.sky, L))}
+              {pictures('sky', (cut) => rectStyle((cut ? data.manifest.phone : data.manifest).sky, L))}
             </div>
           </div>
           <div ref={shadeRef} className="pointer-events-none absolute inset-0 bg-[#060a14] opacity-0" />
@@ -685,11 +704,11 @@ export const HeroStage = forwardRef<HeroHandle, Props>(function HeroStage(
       {ready && data && (
         <>
           <div ref={fgRef} className={`${moves} pointer-events-none`}>
-            {pictures('fg', {
-              ...rectStyle(data.manifest.fg, L, FG_K),
-              // Fade the far ends of the widened strip.
-              maskImage: 'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
-            })}
+            {pictures('fg', (cut) => ({
+              ...rectStyle((cut ? data.manifest.phone : data.manifest).fg, L, FG_K),
+              // Fade the far ends of the widened picture (a phone's strip ends out of sight).
+              maskImage: cut ? undefined : 'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+            }))}
           </div>
 
           {/* Phones: ground fades into the page below the picture (fixed, so the camera move can't open a gap). */}

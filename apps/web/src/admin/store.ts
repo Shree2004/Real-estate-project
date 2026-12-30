@@ -27,6 +27,8 @@ interface Desk {
   me: Me | null | undefined;
   setup: boolean;
   key: boolean;
+  /** Passwords must be hard to guess: always online. */
+  strict: boolean;
   /** Said on the login page. */
   notice: string;
   loaded: boolean;
@@ -46,6 +48,7 @@ export const useDesk = create<Desk>(() => ({
   me: undefined,
   setup: false,
   key: false,
+  strict: false,
   notice: '',
   loaded: false,
   homes: [],
@@ -64,7 +67,7 @@ whenLoggedOut(() => {
 });
 
 export async function start() {
-  set(await get<Pick<Desk, 'me' | 'setup' | 'key'>>('/start'));
+  set(await get<Pick<Desk, 'me' | 'setup' | 'key' | 'strict'>>('/start'));
 }
 
 export async function load() {

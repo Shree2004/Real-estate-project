@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Pool } from 'pg';
 
 /** The few things the API needs from a database, the same for both kinds below. */
 export interface Db {
@@ -61,12 +62,15 @@ function lock(file: string) {
 }
 
 /** A Postgres server, such as Neon. */
-async function remote(url: string): Promise<Db> {
+async function remote(url: string, onPool?: (pool: Pool) => void): Promise<Db> {
   const { default: pg } = await import('pg');
   pg.types.setTypeParser(INT8, Number);
   pg.types.setTypeParser(NUMERIC, Number);
   pg.types.setTypeParser(DATE, (v: string) => v);
-  const pool = new pg.Pool({ connectionString: url, max: 5 });
+  const pool = new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 10_000 });
+  // The server may end a connection that nobody is using (Neon rests when it is quiet): the next query opens another.
+  pool.on('error', (e) => console.error('A resting database connection ended:', e.message));
+  onPool?.(pool);
   type Runner = { query(sql: string, params?: unknown[]): Promise<{ rows: unknown[] }> };
   const wrap = (on: Runner, inside: boolean): Db => ({
     query: async <T,>(sql: string, params: unknown[] = []) => (await on.query(sql, params)).rows as T[],
@@ -80,7 +84,7 @@ async function remote(url: string): Promise<Db> {
         await client.query('commit');
         return out;
       } catch (e) {
-        await client.query('rollback');
+        await client.query('rollback').catch(() => {}); // (The connection itself may be what broke.)
         throw e;
       } finally {
         client.release();
@@ -91,18 +95,27 @@ async function remote(url: string): Promise<Db> {
   return wrap(pool, false);
 }
 
-/** The database named by DATABASE_URL, or else the folder on this computer. */
-export const openDb = (): Promise<Db> => (process.env.DATABASE_URL ? remote(process.env.DATABASE_URL) : local(resolve(process.env.DATA_DIR ?? join(here, '..', '.data', 'db'))));
+/** The database named by DATABASE_URL, or else the folder on this computer. A host that puts programs to sleep is told of the connections. */
+export const openDb = (onPool?: (pool: Pool) => void): Promise<Db> => (process.env.DATABASE_URL ? remote(process.env.DATABASE_URL, onPool) : local(resolve(process.env.DATA_DIR ?? join(here, '..', '.data', 'db'))));
 export const memoryDb = (): Promise<Db> => local(null);
+
+/** Holds others back who are bringing the same database up to date, until this transaction ends. */
+export const alone = (t: Db) => t.query('select pg_advisory_xact_lock(4100)');
 
 /** Brings the tables up to date: each file in migrations/ runs once, in order. */
 export async function migrate(db: Db) {
-  await db.run('create table if not exists migrations (name text primary key, at timestamptz not null default now())');
+  if (!(await db.query<{ there: boolean }>("select to_regclass('migrations') is not null as there"))[0].there)
+    await db.tx(async (t) => {
+      await alone(t);
+      await t.run('create table if not exists migrations (name text primary key, at timestamptz not null default now())');
+    });
   const done = new Set((await db.query<{ name: string }>('select name from migrations')).map((m) => m.name));
   const folder = join(here, '..', 'migrations');
   for (const name of readdirSync(folder).filter((f) => f.endsWith('.sql')).sort()) {
     if (done.has(name)) continue;
     await db.tx(async (t) => {
+      await alone(t);
+      if ((await t.query('select 1 from migrations where name = $1', [name])).length) return;
       await t.run(readFileSync(join(folder, name), 'utf8'));
       await t.query('insert into migrations (name) values ($1)', [name]);
     });

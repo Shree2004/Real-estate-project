@@ -1,15 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { addEffect, addTail, Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { CameraControls, ContactShadows, Environment, Lightformer, Line } from '@react-three/drei';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, boxesOf, contains, innerPoint, isRect, roomSize, windowSides, type LayoutRoom, type Pt, type Side, type UnitLayout } from '@re/shared';
 import { Projector, type Anchor } from './Projector';
 import { Person } from './icons';
 import { buildRailings, buildShafts, buildShaftWalls, buildSolids, buildWalls, DOOR_HEIGHT, entryOf, furnish, furnishItems, toPlan, WALL_H, type Piece, type WallPiece } from './model';
+import { join, meets, place, SHAPES, type Part } from './solid';
 
 /**
  * S3 — the home as a roofless 3D model you can turn, built from its traced
  * layout. Hover a room to see its name and size; click to glide into it.
+ *
+ * A picture is drawn only when something in it changes, and the shadows only while the home itself
+ * moves: whatever moves here asks for its next frame, and a home at rest costs nothing.
  */
 
 export type ViewMove = { type: 'angle' } | { type: 'top' } | { type: 'turn'; by: number } | { type: 'room'; index: number | null };
@@ -36,6 +41,34 @@ export interface DollhouseProps {
   pickRef?: React.MutableRefObject<((x: number, y: number) => number | null) | null>;
 }
 
+// ---------------------------------------------------------------- drawing only on change
+
+/** After a rest the clock goes on from now, or the first step of a move would jump over all of it. */
+function Pause() {
+  const clock = useThree((s) => s.clock);
+  useEffect(() => {
+    let rested = false;
+    const tail = addTail(() => void (rested = true));
+    const start = addEffect(() => {
+      if (rested) clock.oldTime = performance.now() - 16;
+      rested = false;
+    });
+    return () => (tail(), start());
+  }, [clock]);
+  return null;
+}
+
+/** When someone last did something here, for what may rest after a while. */
+let touched = 0;
+const touch = () => void (touched = performance.now());
+/** Draws again when any of these change. */
+function Redraw({ on }: { on: unknown[] }) {
+  const invalidate = useThree((s) => s.invalidate);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => (touch(), invalidate()), on);
+  return null;
+}
+
 // ---------------------------------------------------------------- walk-in spots
 
 /** Where you'd stand in each room: the circle on its floor, in plan feet. */
@@ -59,8 +92,11 @@ function Spot({ at, on, seeking }: { at: THREE.Vector3; on: boolean; seeking: bo
   const k = useRef(0);
   const disc = useMemo(() => new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false }), []);
   const ring = useMemo(() => new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false }), []);
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock, invalidate }, dt) => {
     k.current += ((on ? 1 : 0) - k.current) * Math.min(1, dt * 12);
+    if (Math.abs((on ? 1 : 0) - k.current) < 0.002) k.current = on ? 1 : 0;
+    else invalidate();
+    if (seeking) invalidate();
     const t = k.current;
     const pulse = seeking && !on ? 1 + 0.07 * Math.sin(clock.elapsedTime * 5) : 1;
     g.current?.scale.setScalar((1 + 0.4 * t) * pulse);
@@ -79,12 +115,20 @@ function Spot({ at, on, seeking }: { at: THREE.Vector3; on: boolean; seeking: bo
 
 /**
  * The front door: a brass leaf that swings smoothly open into the home once the walls are up,
- * with a soft pulse on the floor inside it, so the way in reads at a glance.
+ * with a soft pulse on the floor inside it, so the way in reads at a glance. The pulse rests when
+ * nobody has touched the home for a while.
  */
-function EntryDoor({ a, b, inward, W, H, delay = 1.7 }: { a: Pt; b: Pt; inward: Pt; W: number; H: number; delay?: number }) {
+const PULSE = 2400;
+const REST = 20_000;
+function EntryDoor({ a, b, inward, W, H, delay = 1.7, onOpen }: { a: Pt; b: Pt; inward: Pt; W: number; H: number; delay?: number; /** Open, and all of the home in its place. */ onOpen: () => void }) {
   const hinge = useRef<THREE.Group>(null);
   const ring = useRef<THREE.Mesh>(null);
   const t = useRef(0);
+  const opened = useRef(false);
+  /** When the pulse began; 0 while it rests. */
+  const began = useRef(0);
+  const next = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(next.current), []);
   const ringMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#f0cf96', transparent: true, depthWrite: false, opacity: 0 }), []);
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const d: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
@@ -95,23 +139,40 @@ function EntryDoor({ a, b, inward, W, H, delay = 1.7 }: { a: Pt; b: Pt; inward: 
     const z = d[1] * Math.cos(th) + inward[1] * Math.sin(th);
     return Math.atan2(-z, x);
   };
-  useFrame((_, dt) => {
+  useFrame(({ gl, invalidate }, dt) => {
+    pulse(invalidate);
+    if (opened.current) return;
     t.current += Math.min(dt, 1 / 30);
     const k = still ? 1 : Math.min(1, Math.max(0, (t.current - delay) / 1.6));
     // Ease in and out, with a touch of settle at the end.
     const e = k < 1 ? 0.5 - 0.5 * Math.cos(Math.PI * k) : 1;
     hinge.current?.rotation.set(0, aim(OPEN * e), 0);
-    const p = ((t.current - delay) % 2.4) / 2.4;
-    if (ring.current) ring.current.scale.setScalar(0.6 + p * 1.2);
-    ringMat.opacity = t.current > delay + 0.8 ? 0.8 * (1 - p) : 0;
+    gl.shadowMap.needsUpdate = true;
+    invalidate();
+    opened.current = k === 1;
+    if (opened.current) onOpen();
   });
+  const pulse = (invalidate: () => void) => {
+    const now = performance.now();
+    if (!opened.current && t.current < delay + 0.8) return;
+    if (!began.current && now - touched < REST) began.current = now;
+    const at = now - began.current;
+    const rest = !began.current || (at % PULSE < 100 && now - touched > REST);
+    if (rest) began.current = 0;
+    const p = (at % PULSE) / PULSE;
+    ring.current?.scale.setScalar(0.6 + p * 1.2);
+    ringMat.opacity = rest ? 0 : 0.8 * (1 - p);
+    // Slow and soft: thirty pictures a second are plenty for it.
+    clearTimeout(next.current);
+    if (!rest) next.current = setTimeout(invalidate, 30);
+  };
   const cx = (a[0] + b[0]) / 2 + inward[0] * 2 - W / 2;
   const cz = (a[1] + b[1]) / 2 + inward[1] * 2 - H / 2;
   return (
     <group>
       <group ref={hinge} position={[a[0] - W / 2, 0, a[1] - H / 2]} rotation={[0, aim(0), 0]}>
-        <mesh geometry={BOX} material={ENTRY_MAT} position={[len / 2, 0, 0]} scale={[len - 0.1, DOOR_HEIGHT - 0.05, 0.2]} castShadow />
-        <mesh geometry={BOX} material={mat('#5a4230')} position={[len - 0.55, 3, 0.16]} scale={[0.12, 0.12, 0.12]} />
+        <mesh geometry={SHAPES.box} material={ENTRY_MAT} position={[len / 2, 0, 0]} scale={[len - 0.1, DOOR_HEIGHT - 0.05, 0.2]} castShadow />
+        <mesh geometry={SHAPES.box} material={KNOB_MAT} position={[len - 0.55, 3, 0.16]} scale={[0.12, 0.12, 0.12]} />
       </group>
       <mesh ref={ring} position={[cx, 0.07, cz]} rotation-x={-Math.PI / 2} material={ringMat} renderOrder={9} raycast={() => null}>
         <ringGeometry args={[1.4, 1.65, 48]} />
@@ -222,25 +283,19 @@ const floorOf = (r: LayoutRoom) =>
 
 // ---------------------------------------------------------------- shapes
 
-const BOX = new THREE.BoxGeometry(1, 1, 1);
-BOX.translate(0, 0.5, 0);
-const CYL = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
-CYL.translate(0, 0.5, 0);
-const BALL = new THREE.SphereGeometry(0.5, 20, 14);
-BALL.translate(0, 0.5, 0);
-
-const matCache = new Map<string, THREE.Material>();
-function mat(color: string, glow = false): THREE.Material {
-  const key = `${color}${glow}`;
-  let m = matCache.get(key);
-  if (!m) {
-    m =
-      color === 'glass'
-        ? new THREE.MeshPhysicalMaterial({ color: '#cfe4ee', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.3, depthWrite: false })
-        : new THREE.MeshStandardMaterial({ color, roughness: color === '#b9bfc4' ? 0.35 : 0.78, metalness: color === '#b9bfc4' ? 0.5 : 0, emissive: glow ? color : '#000', emissiveIntensity: glow ? 0.6 : 0 });
-    matCache.set(key, m);
+const glowing = new Map<string, THREE.Material>();
+const GLASS_MAT = new THREE.MeshPhysicalMaterial({ color: '#cfe4ee', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.3, depthWrite: false });
+const STEEL = '#b9bfc4';
+const STEEL_MAT = new THREE.MeshStandardMaterial({ color: STEEL, roughness: 0.35, metalness: 0.5 });
+/** Every other colour: written into the shapes, so that all of them are one material. */
+const PAINT_MAT = new THREE.MeshStandardMaterial({ roughness: 0.78, vertexColors: true });
+function mat(color: string, glow = false): Pick<Part, 'material' | 'color'> {
+  if (color === 'glass') return { material: GLASS_MAT };
+  if (glow) {
+    if (!glowing.has(color)) glowing.set(color, new THREE.MeshStandardMaterial({ color, roughness: color === STEEL ? 0.35 : 0.78, metalness: color === STEEL ? 0.5 : 0, emissive: color, emissiveIntensity: 0.6 }));
+    return { material: glowing.get(color)! };
   }
-  return m;
+  return color === STEEL ? { material: STEEL_MAT } : { material: PAINT_MAT, color };
 }
 
 const WALL_MAT = new THREE.MeshStandardMaterial({ color: '#f3eee6', roughness: 0.92 });
@@ -248,6 +303,7 @@ const CAP_MAT = new THREE.MeshStandardMaterial({ color: '#d6cab7', roughness: 0.
 const DOOR_MAT = new THREE.MeshStandardMaterial({ color: '#7a5a40', roughness: 0.6 });
 /** The front door, in brass so it reads at a glance. */
 const ENTRY_MAT = new THREE.MeshStandardMaterial({ color: '#d9a85f', roughness: 0.35, metalness: 0.55, emissive: '#b8823c', emissiveIntensity: 0.35 });
+const KNOB_MAT = new THREE.MeshStandardMaterial({ color: '#5a4230', roughness: 0.78 });
 const SLAB_MAT = new THREE.MeshStandardMaterial({ color: '#cbbfae', roughness: 0.95 });
 
 function shapeOf(pts: [number, number][], W: number, H: number) {
@@ -256,33 +312,32 @@ function shapeOf(pts: [number, number][], W: number, H: number) {
 
 // ---------------------------------------------------------------- parts
 
-function Walls({ pieces }: { pieces: WallPiece[] }) {
-  return (
-    <group>
-      {pieces.map((p, i) => {
-        const m = p.finish === 'glass' ? mat('glass') : p.finish === 'entry' ? ENTRY_MAT : p.finish === 'door' ? DOOR_MAT : WALL_MAT;
-        return (
-          <group key={i} position={[p.x, p.y0, p.z]} rotation={[0, -p.rot, 0]}>
-            <mesh geometry={BOX} material={m} scale={[p.len, p.y1 - p.y0, p.thick]} castShadow={p.finish !== 'glass'} receiveShadow />
-            {p.finish !== 'glass' && p.y1 >= WALL_H - 0.01 && <mesh geometry={BOX} material={CAP_MAT} position={[0, p.y1 - p.y0, 0]} scale={[p.len, 0.04, p.thick + 0.01]} />}
-          </group>
-        );
-      })}
-    </group>
-  );
+function wallParts(p: WallPiece): Part[] {
+  const glass = p.finish === 'glass';
+  const material = glass ? GLASS_MAT : p.finish === 'entry' ? ENTRY_MAT : p.finish === 'door' ? DOOR_MAT : WALL_MAT;
+  const wall: Part = { shape: 'box', material, at: place(p.x, p.y0, p.z, -p.rot, p.len, p.y1 - p.y0, p.thick), casts: !glass, takes: true };
+  return glass || p.y1 < WALL_H - 0.01 ? [wall] : [wall, { shape: 'box', material: CAP_MAT, at: place(p.x, p.y1, p.z, -p.rot, p.len, 0.04, p.thick + 0.01) }];
 }
 
-function PieceMesh({ p }: { p: Piece }) {
-  const g = p.shape === 'box' ? BOX : p.shape === 'cyl' ? CYL : BALL;
-  // Tall pieces (wardrobes, fridges) are cut at the same height as the walls.
-  const h = p.shape === 'box' ? Math.min(p.h, WALL_H - p.y) : p.h;
-  if (h <= 0) return null;
-  return <mesh geometry={g} material={mat(p.color, p.glow)} position={[p.x, p.y, p.z]} scale={[p.w, h, p.d]} castShadow={p.color !== 'glass' && h > 0.1} receiveShadow />;
+/** Furniture, from its own frame into the home's. */
+function pieceParts({ x, z, rot, pieces }: { x: number; z: number; rot: number; pieces: Piece[] }): Part[] {
+  const frame = place(x, 0, z, rot);
+  return pieces.flatMap((p) => {
+    // Tall pieces (wardrobes, fridges) are cut at the same height as the walls.
+    const h = p.shape === 'box' ? Math.min(p.h, WALL_H - p.y) : p.h;
+    return h <= 0 ? [] : [{ shape: p.shape, ...mat(p.color, p.glow), at: place(p.x, p.y, p.z, 0, p.w, h, p.d).premultiply(frame), casts: p.color !== 'glass' && h > 0.1, takes: true }];
+  });
+}
+
+function Solids({ parts }: { parts: Part[] }) {
+  const solids = useMemo(() => join(parts), [parts]);
+  return solids.map((s, i) => <mesh key={i} geometry={s.geometry} material={s.material} castShadow={s.casts} receiveShadow={s.takes} raycast={() => null} />);
 }
 
 /** The camera's moves: arriving, preset views, and gliding to a room. */
 function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: ViewCommand | null; onHeading?: (r: number) => void }) {
   const ref = useRef<CameraControls>(null);
+  const invalidate = useThree((s) => s.invalidate);
   const [W, H] = layout.size;
   const span = Math.max(W, H * 0.9);
   // Far enough back for the whole home to fit across, on a tall screen as on a wide one.
@@ -300,7 +355,7 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
     const c = ref.current;
     if (!c) return;
     // The window changed shape: just step back or forward.
-    if (arrived.current) return void c.dollyTo(dist, !still);
+    if (arrived.current) return void (c.dollyTo(dist, !still), invalidate());
     // Arrive from straight above, as the floor plan was seen, then tilt into 3D.
     c.setLookAt(0, dist * 1.25, 0.01, 0, 0, 0, false);
     // Held a little high, clear of the controls along the bottom.
@@ -309,9 +364,10 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
       arrived.current = true;
       c.rotateTo(Math.PI * 0.12, 0.82, !still);
       c.dollyTo(dist, !still);
+      invalidate();
     }, still ? 0 : 250);
     return () => clearTimeout(t);
-  }, [dist]);
+  }, [dist, invalidate]);
 
   // A command already there when this home mounted belongs to the home before it.
   const stale = useRef(command?.n);
@@ -359,7 +415,10 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
       draggingSmoothTime={0.12}
       mouseButtons={{ left: 1, middle: 0, right: 0, wheel: 16 }}
       touches={{ one: 32, two: 1024, three: 0 }}
-      onChange={() => ref.current && onHeading?.(ref.current.azimuthAngle)}
+      onChange={() => {
+        touch();
+        if (ref.current) onHeading?.(ref.current.azimuthAngle);
+      }}
     />
   );
 }
@@ -371,8 +430,10 @@ function Rise({ children, delay, from: start = 0.02 }: { children: React.ReactNo
   const g = useRef<THREE.Group>(null);
   const t = useRef(0);
   const from = still ? 1 : start;
-  useFrame((_, dt) => {
+  useFrame(({ gl, invalidate }, dt) => {
     if (!g.current || still || t.current > 2.5) return;
+    gl.shadowMap.needsUpdate = true;
+    invalidate();
     t.current += Math.min(dt, 1 / 30);
     const k = Math.min(1, Math.max(0, (t.current - delay) / 1.1));
     const e = 1 - Math.pow(1 - k, 3);
@@ -421,22 +482,35 @@ function Home({
   onWalk,
   spot,
   onSpot,
+  onOpen,
   seeking = false,
-}: Omit<DollhouseProps, 'command' | 'onHeading' | 'edges' | 'compact' | 'pickRef'> & { spot: number | null; onSpot: (i: number | null) => void }) {
+}: Omit<DollhouseProps, 'command' | 'onHeading' | 'edges' | 'compact' | 'pickRef'> & { spot: number | null; onSpot: (i: number | null) => void; onOpen: () => void }) {
   const [W, H] = layout.size;
   const all = useMemo(() => [...layout.rooms, ...layout.outdoor], [layout]);
-  const walls = useMemo(() => [...buildWalls(layout), ...buildRailings(layout), ...buildSolids(layout), ...buildShaftWalls(layout)], [layout]);
-  // The plan's own furniture where it draws it; otherwise each room is furnished on its own.
-  const furniture = useMemo(
-    () => (layout.furniture ? furnishItems(layout) : all.map((r) => furnish(r, layout, isRect(r.outline)))),
-    [all, layout],
-  );
-  const shafts = useMemo(() => buildShafts(layout), [layout]);
   const entry = useMemo(() => entryOf(layout), [layout]);
-  const floors = useMemo(() => all.map((r) => new THREE.ShapeGeometry(shapeOf(r.outline, W, H))), [all, W, H]);
+  const { ground, walls, furniture } = useMemo(() => {
+    // Under each room (so the steps in the home's outline stay open) and each balcony.
+    const slabs = all.flatMap((r, i) =>
+      boxesOf(r.outline).map((b): Part => {
+        const edge = i < layout.rooms.length ? 0.9 : 0;
+        return { shape: 'box', material: SLAB_MAT, at: place(b.x + b.w / 2 - W / 2, -0.8, b.y + b.h / 2 - H / 2, 0, b.w + edge, 0.8, b.h + edge), casts: true, takes: true };
+      }),
+    );
+    // The plan's own furniture where it draws it; otherwise each room is furnished on its own.
+    const items = layout.furniture ? furnishItems(layout) : all.map((r) => furnish(r, layout, isRect(r.outline)));
+    return {
+      ground: [...slabs, ...buildShafts(layout).flatMap(pieceParts)],
+      walls: [...buildWalls(layout), ...buildRailings(layout), ...buildSolids(layout), ...buildShaftWalls(layout)].flatMap(wallParts),
+      furniture: items.flatMap((f) => (f ? pieceParts(f) : [])),
+    };
+  }, [all, layout, W, H]);
+  const everything = useMemo(() => [...ground, ...walls, ...furniture], [ground, walls, furniture]);
+  const floors = useMemo(() => {
+    const kinds = new Map<string, THREE.BufferGeometry[]>();
+    for (const r of all) kinds.set(floorOf(r), [...(kinds.get(floorOf(r)) ?? []), new THREE.ShapeGeometry(shapeOf(r.outline, W, H))]);
+    return [...kinds].map(([kind, rooms]) => ({ kind, geometry: mergeGeometries(rooms) }));
+  }, [all, W, H]);
   const mats = floorMaterials();
-  // Under each room (so the steps in the home's outline stay open) and each balcony.
-  const slabs = useMemo(() => all.flatMap((r, i) => boxesOf(r.outline).map((b) => ({ ...b, edge: i < layout.rooms.length ? 0.9 : 0 }))), [all, layout]);
   const pick = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
     const p = toPlan(layout, e.point.x, e.point.z);
     const i = all.findIndex((r) => contains(r.outline, p));
@@ -445,10 +519,10 @@ function Home({
   // The walk-in spot under the pointer: tested on the floor, through any furniture.
   const spots = useMemo(() => spotsOf(layout), [layout]);
   const spotPos = useMemo(() => spots.map(([x, y]) => new THREE.Vector3(x - W / 2, 0.08, y - H / 2)), [spots, W, H]);
-  const ground = useMemo(() => new THREE.Vector3(), []);
+  const under = useMemo(() => new THREE.Vector3(), []);
   const spotAt = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
-    if (!onWalk || !groundAt(e.ray, ground)) return null;
-    const [x, y] = toPlan(layout, ground.x, ground.z);
+    if (!onWalk || !groundAt(e.ray, under)) return null;
+    const [x, y] = toPlan(layout, under.x, under.z);
     const i = spots.findIndex(([sx, sy]) => Math.hypot(sx - x, sy - y) <= SPOT_R * 1.3);
     return i < 0 ? null : i;
   };
@@ -472,36 +546,25 @@ function Home({
         onSelect(i === selected ? null : i);
       }}
     >
-      {/* Slab under the home and its balconies. */}
-      {slabs.map((b, i) => (
-        <mesh key={i} geometry={BOX} material={SLAB_MAT} position={[b.x + b.w / 2 - W / 2, -0.8, b.y + b.h / 2 - H / 2]} scale={[b.w + b.edge, 0.8, b.h + b.edge]} receiveShadow castShadow />
-      ))}
-      {/* Floors. */}
-      {all.map((r, i) => (
-        <mesh key={i} geometry={floors[i]} material={mats[floorOf(r)]} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} receiveShadow />
+      {/* What the pointer meets: every shape by itself, though they are drawn together. */}
+      <mesh
+        visible={false}
+        raycast={function (this: THREE.Mesh, ray, met) {
+          const first = meets(everything, ray);
+          if (first) met.push({ ...first, object: this });
+        }}
+      />
+      {/* The slab under the home and its balconies, and the shafts. */}
+      <Solids parts={ground} />
+      {floors.map((f) => (
+        <mesh key={f.kind} geometry={f.geometry} material={mats[f.kind]} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} receiveShadow />
       ))}
       <Rise delay={0.35}>
-        <Walls pieces={walls} />
+        <Solids parts={walls} />
       </Rise>
-      {shafts.map((f, i) => (
-        <group key={i} position={[f.x, 0, f.z]} rotation={[0, f.rot, 0]}>
-          {f.pieces.map((p, j) => (
-            <PieceMesh key={j} p={p} />
-          ))}
-        </group>
-      ))}
-      {entry && <EntryDoor key={`${entry.a}`} a={entry.a} b={entry.b} inward={entry.inward} W={W} H={H} />}
+      {entry && <EntryDoor key={`${entry.a}`} a={entry.a} b={entry.b} inward={entry.inward} W={W} H={H} onOpen={onOpen} />}
       <Rise delay={0.85}>
-        {furniture.map(
-          (f, i) =>
-            f && (
-              <group key={i} position={[f.x, 0, f.z]} rotation={[0, f.rot, 0]}>
-                {f.pieces.map((p, j) => (
-                  <PieceMesh key={j} p={p} />
-                ))}
-              </group>
-            ),
-        )}
+        <Solids parts={furniture} />
       </Rise>
       {selected !== null && all[selected] && <Highlight room={all[selected]} W={W} H={H} strong />}
       {hovered !== null && hovered !== selected && all[hovered] && <Highlight room={all[hovered]} W={W} H={H} strong={false} />}
@@ -511,11 +574,19 @@ function Home({
   );
 }
 
+/** The soft dark under the home: drawn once as it arrives, and once more when all is in place. */
+const Under = memo(function Under({ span }: { span: number; settled: boolean }) {
+  return <ContactShadows position={[0, -0.82, 0]} scale={span * 1.9} blur={2.6} opacity={0.55} far={12} resolution={512} frames={1} color="#000000" />;
+});
+
 export default function Dollhouse(props: DollhouseProps) {
   const { layout, command, onHeading, compact, edges, hovered, selected } = props;
   const [W, H] = layout.size;
   const span = Math.max(W, H);
   const [ready, setReady] = useState(false);
+  const [settled, setSettled] = useState(false);
+  /** Counts the times a phone took the graphics away while the page was in the back: what was drawn once is gone then. */
+  const [life, setLife] = useState(0);
   const [spot, setSpot] = useState<number | null>(null);
   const all = useMemo(() => [...layout.rooms, ...layout.outdoor], [layout]);
   useEffect(() => {
@@ -599,14 +670,23 @@ export default function Dollhouse(props: DollhouseProps) {
   return (
     <div className="relative size-full">
       <Canvas
+        key={life}
+        frameloop="demand"
         shadows="soft"
         dpr={[1, 2]}
         camera={{ fov: 34, near: 1, far: 2000, position: [0, 120, 0.01] }}
         gl={{ antialias: true, alpha: true }}
-        onCreated={() => setReady(true)}
+        onCreated={({ gl }) => {
+          gl.shadowMap.autoUpdate = false;
+          gl.shadowMap.needsUpdate = true;
+          gl.domElement.addEventListener('webglcontextrestored', () => setLife((n) => n + 1));
+          setReady(true);
+        }}
         style={{ opacity: ready ? 1 : 0, transition: 'opacity .6s ease' }}
         onPointerMissed={() => props.onSelect(null)}
       >
+        <Pause />
+        <Redraw on={[hovered, selected, spot, props.seeking, command, settled]} />
         <hemisphereLight args={['#fdf6ea', '#3b3f4a', 0.55]} />
         <directionalLight
           position={[-span * 0.7, span * 1.1, -span * 0.45]}
@@ -638,9 +718,10 @@ export default function Dollhouse(props: DollhouseProps) {
           seeking={props.seeking}
           spot={spot}
           onSpot={setSpot}
+          onOpen={() => setSettled(true)}
         />
         {props.pickRef && <Picker layout={layout} pickRef={props.pickRef} />}
-        <ContactShadows position={[0, -0.82, 0]} scale={span * 1.9} blur={2.6} opacity={0.55} far={12} resolution={512} color="#000000" />
+        <Under span={span} settled={settled} />
         <Rig layout={layout} command={command} onHeading={onHeading} />
         <Projector anchors={anchors} />
       </Canvas>

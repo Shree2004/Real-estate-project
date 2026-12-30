@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { encode } from 'uqr';
-import { STRICT_PASSWORDS } from '@re/shared';
 import { useProject } from '../data/useProject';
 import { ApiError, post, wordsOf } from './api';
 import { logout, start, useDesk, type Me } from './store';
 import { Button, Check, Field, Icon, Input, linkButton, Wrong } from './ui';
 
-export const PASSWORD_MIN = STRICT_PASSWORDS ? 10 : 1;
-export const PASSWORD_HINT = STRICT_PASSWORDS ? 'At least 10 characters. Three or four unrelated words work well' : undefined;
+/** What a new password must be: on this computer anything will do, online the server asks for more. */
+export function usePasswordRule() {
+  const strict = useDesk((s) => s.strict);
+  return { least: strict ? 10 : 1, hint: strict ? 'At least 10 characters. Three or four unrelated words work well' : undefined };
+}
 
 /** One card in the middle of the page, with the one thing to do. */
 export function Front({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) {
@@ -53,6 +55,7 @@ const text = (f: FormData, k: string) => String(f.get(k) ?? '');
 const enter = (r: { me: Me | null }) => useDesk.setState({ me: r.me, setup: false, notice: '' });
 
 export function Setup() {
+  const rule = usePasswordRule();
   const key = useDesk((s) => s.key);
   const s = useSend(async (f) => enter(await post('/setup', { name: text(f, 'name'), email: text(f, 'email'), password: text(f, 'password'), key: text(f, 'key') || undefined })));
   return (
@@ -64,8 +67,8 @@ export function Setup() {
         <Field label="Email" wrong={s.at('email')}>
           {(id) => <Input id={id} name="email" type="email" required autoComplete="username" />}
         </Field>
-        <Field label="Password" hint={PASSWORD_HINT} wrong={s.at('password')}>
-          {(id) => <Input id={id} name="password" type="password" required minLength={PASSWORD_MIN} autoComplete="new-password" />}
+        <Field label="Password" hint={rule.hint} wrong={s.at('password')}>
+          {(id) => <Input id={id} name="password" type="password" required minLength={rule.least} autoComplete="new-password" />}
         </Field>
         {key && (
           <Field label="Set-up key" hint="The SETUP_KEY given to the server" wrong={s.at('key')}>
@@ -135,6 +138,7 @@ export function Login() {
 
 /** A link from the Owner: /admin/join#…  (After the #, so that it never reaches a server's logs.) */
 export function Join() {
+  const rule = usePasswordRule();
   const { hash } = useLocation();
   const go = useNavigate();
   const token = useRef(hash.slice(1)).current;
@@ -162,8 +166,8 @@ export function Join() {
     <Front title={`Hello, ${who.name.split(' ')[0]}`} note={`Choose the password you will log in with, together with ${who.email}`}>
       <form onSubmit={s.onSubmit} className="space-y-4">
         <input type="hidden" name="username" autoComplete="username" value={who.email} readOnly />
-        <Field label="Password" hint={PASSWORD_HINT} wrong={s.at('password')}>
-          {(id) => <Input id={id} name="password" type="password" required autoFocus minLength={PASSWORD_MIN} autoComplete="new-password" />}
+        <Field label="Password" hint={rule.hint} wrong={s.at('password')}>
+          {(id) => <Input id={id} name="password" type="password" required autoFocus minLength={rule.least} autoComplete="new-password" />}
         </Field>
         <Wrong>{s.rest('password')}</Wrong>
         <Button type="submit" kind="act" busy={s.busy} className="h-11 w-full">
@@ -255,9 +259,12 @@ export function CodeSetup() {
   );
 }
 
-export function Unreachable({ retry }: { retry: () => void }) {
+export function Unreachable({ retry, missing }: { retry: () => void; /** What the host still has to be told, when that is why. */ missing?: string }) {
   return (
-    <Front title="The panel can’t be reached" note="The server that keeps the homes and enquiries is not answering. On your own computer it starts together with the site, by npm run dev">
+    <Front
+      title={missing ? 'The database isn’t connected yet' : 'The panel can’t be reached'}
+      note={missing ?? 'The server that keeps the homes and enquiries is not answering. On your own computer it starts together with the site, by npm run dev'}
+    >
       <div className="grid gap-2">
         <Button kind="act" onClick={retry}>
           Try again

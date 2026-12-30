@@ -16,7 +16,16 @@ export interface HeroManifest {
   sky: LayerRect;
   /** Trees, clubhouse and road. */
   fg: LayerRect;
+  /** The strip of both that a phone held upright can show: files <layer>-<time>-p.webp. */
+  phone: { sky: LayerRect; fg: LayerRect };
 }
+
+/** One time of day's scenery, as it is loaded: the whole width, or a phone's strip of it. */
+export interface Scenery {
+  time: TimeOfDay;
+  strip: boolean;
+}
+export const sceneryFile = (layer: 'sky' | 'fg', s: Scenery) => `${layer}-${s.time}${s.strip ? '-p' : ''}.webp`;
 
 export interface HeroData {
   manifest: HeroManifest;
@@ -48,19 +57,23 @@ const idle = () => new Promise<void>((done) => ('requestIdleCallback' in window 
 
 /**
  * Loads the scene for the time of day asked for and hands the towers to the graphics card. The
- * page appears with half-size towers; the full-size ones, and the other times, follow while
- * nothing is moving.
+ * page appears with half-size towers. On a large screen the full-size ones and the other times
+ * follow while nothing is moving; a phone loads another time only when it is asked for.
+ * `strip` says whether a phone's strip of the scenery covers the page.
  */
-export function useHeroAssets(base: string, time: TimeOfDay, canvas: RefObject<HTMLCanvasElement | null>, moving: RefObject<() => boolean>) {
+export function useHeroAssets(base: string, time: TimeOfDay, canvas: RefObject<HTMLCanvasElement | null>, moving: RefObject<() => boolean>, strip: (d: HeroData) => boolean) {
   const [data, setData] = useState<HeroData | null>(null);
-  /** The time of day on show: the one asked for, once it has loaded. */
-  const [shown, setShown] = useState<TimeOfDay | null>(null);
+  /** The scenery on show: the time asked for, once it has loaded. */
+  const [scenery, setScenery] = useState<Scenery | null>(null);
+  /** The scenery loaded or on its way: the page holds these pictures, to fade between them. */
+  const [held, setHeld] = useState<Scenery[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** No WebGL here: the page shows the renders as flat pictures. */
   const [flat, setFlat] = useState(false);
   const gl = useRef<TowerGL | null>(null);
   const jobs = useRef(new Map<string, Promise<void>>());
   const [live, setLive] = useState(0);
+  const cut = !!data && strip(data);
 
   useEffect(() => {
     let alive = true;
@@ -127,20 +140,25 @@ export function useHeroAssets(base: string, time: TimeOfDay, canvas: RefObject<H
       gl.current?.upload(name, t, image);
       if ('close' in image) image.close();
     };
-    const scene = (t: TimeOfDay, wait: boolean) =>
-      once(`${t}`, () =>
-        Promise.all<unknown>([
-          decode(`${base}/sky-${t}.webp`),
-          decode(`${base}/fg-${t}.webp`),
-          ...towers.flatMap(([id, tower]): Promise<unknown>[] =>
+    const scene = async (t: TimeOfDay, wait: boolean) => {
+      const s = { time: t, strip: cut };
+      setHeld((all) => (all.some((h) => h.time === t && h.strip === cut) ? all : [...all, s]));
+      await Promise.all([
+        once(sceneryFile('sky', s), () => Promise.all([decode(`${base}/${sceneryFile('sky', s)}`), decode(`${base}/${sceneryFile('fg', s)}`)])),
+        once(t, () =>
+          Promise.all(
+            towers.flatMap(([id, tower]): Promise<unknown>[] =>
             gl.current
               ? [put(id, t, `${id}-${t}-s.webp`, wait), ...Object.keys(tower.cards).map((c) => put(`${id}-${c}`, t, `${id}-${c}-${t}.webp`, wait))]
               : [decode(`${base}/${id}-${t}-s.webp`)],
+            ),
           ),
-        ]),
-      );
-    // Half-size towers are enough on a phone's screen, and all that some devices take.
-    const full = window.innerWidth >= 768 && (gl.current?.maxSize ?? 0) >= 5000;
+        ),
+      ]);
+    };
+    // A phone, also one on its side. Half-size towers are enough there, and all that some devices take.
+    const phone = window.innerWidth < 768 || Math.min(window.screen.width, window.screen.height) < 600;
+    const full = !phone && (gl.current?.maxSize ?? 0) >= 5000;
     const sharp = async (t: TimeOfDay) => {
       if (!full) return;
       for (const [id] of towers) {
@@ -151,15 +169,16 @@ export function useHeroAssets(base: string, time: TimeOfDay, canvas: RefObject<H
     scene(time, false)
       .then(async () => {
         if (!alive) return;
-        setShown(time);
+        setScenery({ time, strip: cut });
         await sharp(time);
+        if (phone) return;
         for (const t of TIMES) if (alive && t !== time) await scene(t, true);
       })
       .catch((e) => alive && setError(String(e)));
     return () => {
       alive = false;
     };
-  }, [data, live, time, base, moving]);
+  }, [data, live, time, base, moving, cut]);
 
-  return { data, shown, error, flat, gl };
+  return { data, scenery, held, error, flat, gl };
 }

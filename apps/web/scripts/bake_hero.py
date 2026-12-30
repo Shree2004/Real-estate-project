@@ -7,6 +7,7 @@ Output: apps/web/public/assets/hero/, each at day, sunset (the render as shot) a
   sky-<time>.webp      sky, hills, distant city and a belt of trees; towers painted out; widened sideways
   fg-<time>.webp       trees, palms, clubhouse and road (RGBA) as in the render, widened sideways
                        with trees only, so the view can pan across it
+  *-p.webp             the same for phones held upright (phone_hero.py)
   manifest.json        layer placement in frame units (1 = frame width; the frame is square)
 
 Coordinates below are source pixels. The top CROP rows of plain sky are dropped so the frame is
@@ -24,6 +25,8 @@ import sys
 
 import numpy as np
 from PIL import Image, ImageFilter
+
+import phone_hero
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, '.asset-src', 'hero', 'premium.webp')
@@ -625,6 +628,7 @@ def main():
     with open(os.path.join(OUT, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=2)
     print('manifest.json')
+    phone_hero.main()
 
 
 if __name__ == '__main__':

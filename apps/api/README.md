@@ -8,7 +8,7 @@ npm test                                          # about 10 seconds, on a datab
 npm run reset-login -w @re/api -- someone@email   # an Owner who lost phone and spare codes; stop the site first
 ```
 
-It needs no settings on a laptop. The data is then in `.data/db`, kept by [PGlite](https://pglite.dev), a Postgres that runs inside Node; one program at a time can open it. With `DATABASE_URL` it uses a Postgres server instead, with the same queries. All settings are in `.env.example`.
+It needs no settings on a laptop. The data is then in `.data/db`, kept by [PGlite](https://pglite.dev), a Postgres that runs inside Node; one program at a time can open it. With `DATABASE_URL` it uses a Postgres server instead, with the same queries. Online it runs as a Vercel function with a Neon database: the steps are under "Going online" in `docs/admin-panel-plan.md`. All settings are in `.env.example`.
 
 | Path | Holds |
 |---|---|
@@ -17,6 +17,7 @@ It needs no settings on a laptop. The data is then in `.data/db`, kept by [PGlit
 | `src/seed.ts` | The sample project, put into an empty database |
 | `src/core.ts` | What the routes share: reading homes and settings, the activity list |
 | `src/security.ts` | Passwords, sessions, phone codes |
+| `src/vercel.ts` | The same server as a Vercel function; `npm run build` bundles it for `/api/index.mjs` |
 | `src/app.ts` | The server: origin check, login and role for each route, errors |
 | `src/routes/` | `public` (the site), `login`, `homes`, `enquiries`, `settings` |
 

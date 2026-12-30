@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import type { Role } from '@re/shared';
+import { STRICT_PASSWORDS, type Role } from '@re/shared';
 import type { Db } from '../db';
 import { log, parse, Refusal, who, type Me, type Tools } from '../core';
 import { checkPassword, hashPassword, hashToken, matchCode, newSecret, newSpares, newToken, same, weakPassword } from '../security';
@@ -59,6 +59,8 @@ export async function passwordLink(db: Db, userId: string, now: number): Promise
 
 export function loginRoutes(app: FastifyInstance, { db, now, secure, setupKey }: Tools) {
   const cookie = { path: '/api', httpOnly: true, sameSite: 'strict', secure } as const;
+  // Always online, where anyone can come to the login.
+  const strict = STRICT_PASSWORDS || secure;
   const few = { rateLimit: { max: 20, timeWindow: '5 minutes' } };
   // Tries at emails nobody has are counted too, so that both look alike from outside.
   const strangers = new Map<string, { failed: number; until: number }>();
@@ -81,13 +83,13 @@ export function loginRoutes(app: FastifyInstance, { db, now, secure, setupKey }:
   const nobodyYet = async (t: Db = db) => !(await t.query('select 1 from users limit 1')).length;
 
   /** What the panel should open with: the first set-up, the login, or itself. */
-  app.get('/start', { config: { open: true } }, async (req) => ({ me: show(req.me), setup: !req.me && (await nobodyYet()), key: !!setupKey }));
+  app.get('/start', { config: { open: true } }, async (req) => ({ me: show(req.me), setup: !req.me && (await nobodyYet()), key: !!setupKey, strict }));
 
   /** Only while there is nobody: the first Owner. */
   app.post('/setup', { config: { open: true, ...few } }, async (req, reply) => {
     const b = parse(z.object({ name: personName, email, password, key: z.string().optional() }), req.body);
     if (setupKey && !same(b.key ?? '', setupKey)) throw new Refusal(403, 'That set-up key is not right', 'key', { field: 'key' });
-    const weak = weakPassword(b.password, [b.email.split('@')[0], ...b.name.split(/\s+/)]);
+    const weak = weakPassword(b.password, [b.email.split('@')[0], ...b.name.split(/\s+/)], strict);
     if (weak) throw new Refusal(400, weak, 'invalid', { field: 'password' });
     const hash = await hashPassword(b.password);
     const user = await db.tx(async (t) => {
@@ -163,7 +165,7 @@ export function loginRoutes(app: FastifyInstance, { db, now, secure, setupKey }:
   app.post('/join', { config: { open: true, ...few } }, async (req, reply) => {
     const b = parse(z.object({ token, password }), req.body);
     const u = await linked(b.token);
-    const weak = weakPassword(b.password, [u.email.split('@')[0], ...u.name.split(/\s+/)]);
+    const weak = weakPassword(b.password, [u.email.split('@')[0], ...u.name.split(/\s+/)], strict);
     if (weak) throw new Refusal(400, weak, 'invalid', { field: 'password' });
     const hash = await hashPassword(b.password);
     await db.tx(async (t) => {
@@ -186,7 +188,7 @@ export function loginRoutes(app: FastifyInstance, { db, now, secure, setupKey }:
     const b = parse(z.object({ current: password, next: password }), req.body);
     const [u] = await db.query<User>('select * from users where id = $1', [me.id]);
     if (!(await checkPassword(b.current, u.password_hash))) throw new Refusal(400, 'That is not your current password', 'invalid', { field: 'current' });
-    const weak = weakPassword(b.next, [u.email.split('@')[0], ...u.name.split(/\s+/)]);
+    const weak = weakPassword(b.next, [u.email.split('@')[0], ...u.name.split(/\s+/)], strict);
     if (weak) throw new Refusal(400, weak, 'invalid', { field: 'next' });
     const hash = await hashPassword(b.next);
     await db.tx(async (t) => {

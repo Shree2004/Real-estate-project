@@ -18,8 +18,10 @@ const SIGN: Record<TimeOfDay, string> = {
 export function TimeToggle({ className = '' }: { className?: string }) {
   const time = useViewer((s) => s.timeOfDay);
   const setTime = useViewer((s) => s.setTimeOfDay);
+  // On a slow line the picture takes a moment to follow.
+  const coming = useViewer((s) => s.timeShown !== null && s.timeShown !== s.timeOfDay);
   return (
-    <div className={`flex gap-1 rounded-[14px] p-1.5 ${className}`} role="radiogroup" aria-label="Time of day">
+    <div className={`flex gap-1 rounded-[14px] p-1.5 ${className}`} role="radiogroup" aria-label="Time of day" aria-busy={coming}>
       {OPTIONS.map((o) => (
         <button
           key={o.id}
@@ -31,7 +33,7 @@ export function TimeToggle({ className = '' }: { className?: string }) {
             time === o.id ? 'bg-(--s-pick) font-medium text-(--s-ink)' : 'text-(--s-ink2) hover:text-(--s-ink)'
           }`}
         >
-          <svg viewBox="0 0 18 18" className="size-4" fill="none" stroke={time === o.id ? 'var(--s-accent)' : 'currentColor'} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <svg viewBox="0 0 18 18" className={`size-4 ${coming && time === o.id ? 'animate-pulse [animation-delay:.4s] [animation-duration:1.2s]' : ''}`} fill="none" stroke={time === o.id ? 'var(--s-accent)' : 'currentColor'} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d={SIGN[o.id]} />
           </svg>
           {o.label}

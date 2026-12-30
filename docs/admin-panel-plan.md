@@ -77,12 +77,16 @@ Email or WhatsApp alerts, holds that end by themselves, "Price on request", auto
 
 ## Going online
 
-The site on Vercel has no server behind it yet, so it keeps showing the sample homes, and its form says it is a demo. To change that:
+The API runs on Vercel beside the site, as a function (`api/index.mjs`, made from `apps/api/src/vercel.ts`), with a Neon database behind it. Until both settings below are there, `/admin` online says what is missing and the site shows the sample homes.
 
-1. You make a Neon account (or another Postgres server) and choose a host for the API. You keep the passwords; I only need the connection set as a secret.
-2. Set `DATABASE_URL`, `NODE_ENV=production`, `SETUP_KEY`, `SITE` and, behind a host's proxy, `TRUST_PROXY=1`: see `apps/api/.env.example`.
-3. Send `/api` to the API in `vercel.json`, above the rule that sends everything to the page.
-4. Real price list, statuses, RERA number and phone numbers; then switch off the imaginary-project notice in Settings. The map on the Location panel is made up too (`tools/map/imagine.py`): a real project needs a real one.
-5. A lawyer confirms the privacy notice and the consent wording (DPDP Act, 2023).
-6. Turn on `STRICT_PASSWORDS` in `packages/shared/src/admin.ts` (at least 10 characters, nothing easy to guess), and have everyone with a short password choose a new one.
+1. In Vercel, open the project, then **Storage**, **Create Database**, **Neon**. Choose the region **Singapore** (Neon has none in India; the API runs there too) and the free plan. Connect it to this project for **Production**, and leave the connection's name or prefix empty: the setting must be called `DATABASE_URL`. Vercel fills it in by itself.
+2. In **Settings**, **Environment Variables**, add `SETUP_KEY`: a long random text that only you know, for Production. Whoever has it can make the first Owner.
+3. In **Deployments**, choose **Redeploy** on the newest one: settings count only from the next deployment.
+4. Open `/admin` at the live address, make the Owner's login with that key, and add the phone code. Tables and sample homes are put in by the first visit.
+5. Real price list, statuses, RERA number and phone numbers; then switch off the imaginary-project notice in Settings. The map on the Location panel is made up too (`tools/map/imagine.py`): a real project needs a real one.
+6. A lawyer confirms the privacy notice and the consent wording (DPDP Act, 2023).
 7. Daily backups, one of them restored as a test. Test every role at the live address. Then remove the `noindex` that keeps the site out of search engines.
+
+The database on a laptop and the one online are separate: homes, people and enquiries entered in one are not in the other. Online, passwords always need at least 10 characters that aren't easy to guess; on a laptop anything will do until `STRICT_PASSWORDS` in `packages/shared/src/admin.ts` is on. The limits on how often someone may ask are counted by each running copy of the function; the wait after five wrong passwords is kept in the database, so it holds for all of them.
+
+On another host: `npm start -w @re/api` with the settings in `apps/api/.env.example`, and `/api` sent to it.

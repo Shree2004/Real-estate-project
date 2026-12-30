@@ -6,7 +6,7 @@ import type { Project, UnitStatus } from './types';
 export type Role = 'owner' | 'manager' | 'sales';
 export const ROLES: Role[] = ['owner', 'manager', 'sales'];
 
-/** Off for now: any password will do. Turn it on before the panel goes online, for at least 10 characters that aren't easy to guess. */
+/** Off: on a laptop any password will do. Online the API always asks for at least 10 characters that aren't easy to guess. */
 export const STRICT_PASSWORDS: boolean = false;
 
 export type Action =

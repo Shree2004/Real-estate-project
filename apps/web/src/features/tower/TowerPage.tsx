@@ -48,6 +48,7 @@ export function TowerPage() {
   const setHovered = useViewer((s) => s.setHoveredFloor);
   const clearDetails = useViewer((s) => s.clearDetails);
   const time = useViewer((s) => s.timeOfDay);
+  const setTimeShown = useViewer((s) => s.setTimeShown);
   const stage = useRef<HeroHandle>(null);
   const [zooming, setZooming] = useState(Boolean(returnFrom));
   const [turning, setTurning] = useState(false);
@@ -91,6 +92,7 @@ export function TowerPage() {
         time={time}
         hovered={hovered}
         onHover={setHovered}
+        onTime={setTimeShown}
         onEnterFloor={enterFloor}
         onZoomStart={() => setZooming(true)}
         onZoomEnd={() => setZooming(false)}

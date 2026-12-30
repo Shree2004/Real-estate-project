@@ -25,7 +25,7 @@ npm run typecheck
 
 At `/admin`: homes, prices, statuses, home types, enquiries, settings, people and a list of every change. The first visit makes the Owner's login. How to use it, who may do what and how to put it online: [docs/admin-panel-plan.md](docs/admin-panel-plan.md). The server: [apps/api/README.md](apps/api/README.md).
 
-The site asks the API for the project (`data/useProject.ts`). Without an API, as on Vercel today, it shows the sample project and its form says it is a demo; if the API is there but doesn't answer, it shows the last copy it had.
+The site asks the API for the project (`data/useProject.ts`). Without an API, or with no database behind it yet, it shows the sample project and its form says it is a demo; if the API is there but doesn't answer, it shows the last copy it had.
 
 ## Tower hero (front page)
 
@@ -146,4 +146,4 @@ Newsreader for headings, Albert Sans for everything else, DM Sans in the admin p
 | 5 | Book a visit, mobile, performance, legal notices | done |
 | 6 | API and database, on this computer | done |
 | 7 | Admin panel | done |
-| 8 | Online: database server, API host, real data | to do: `docs/admin-panel-plan.md` |
+| 8 | Online: the API on Vercel with a Neon database | code done; the steps in Vercel are in `docs/admin-panel-plan.md` |
