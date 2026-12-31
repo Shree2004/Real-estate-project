@@ -1,18 +1,8 @@
 import { Component, type ReactNode } from 'react';
+import { updated } from '../fresh';
 
 /** A part of the site that wouldn't load, in the words of each browser. */
 const MISSING = /dynamically imported module|module script failed|unable to preload/i;
-
-/** Whether the site has been updated since this page was opened. */
-async function updated() {
-  const mine = document.querySelector('script[type="module"][src]')?.getAttribute('src');
-  try {
-    const page = await fetch(window.location.pathname, { cache: 'no-store' });
-    return !!mine && page.ok && !(await page.text()).includes(mine);
-  } catch {
-    return false; // No connection: loading again would leave nothing at all.
-  }
-}
 
 /** Should a page break: the new version, if there is one, or else words and a way on instead of an empty window. */
 export class Mishap extends Component<{ children: ReactNode }, { broken: boolean; asking: boolean }> {
