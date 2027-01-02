@@ -1,16 +1,18 @@
 import { feetInches, formatINR, SOURCES, STAGES, type Change, type Source, type Stage, type UnitStatus } from '@re/shared';
 
-export type Tone = 'green' | 'amber' | 'red' | 'blue' | 'grey';
+export type Tone = 'green' | 'amber' | 'red' | 'blue' | 'violet' | 'grey';
 export const STATUS: Record<UnitStatus, { name: string; dot: string; tone: Tone }> = {
-  // Checked for colour-blind readers, on white; sold is grey on purpose, and the word is always there.
+  // Checked for colour-blind readers, on white; the word is always there too.
   available: { name: 'Open', dot: '#0f9f6e', tone: 'green' },
-  hold: { name: 'On hold', dot: '#d97706', tone: 'amber' },
-  sold: { name: 'Sold', dot: '#a3acb9', tone: 'grey' },
+  hold: { name: 'On hold', dot: '#f08a24', tone: 'amber' },
+  sold: { name: 'Sold', dot: '#7c5cf0', tone: 'violet' },
 };
 export const STATUSES: UnitStatus[] = ['available', 'hold', 'sold'];
 export const stageName = (s: Stage) => STAGES.find((x) => x.id === s)!.name;
 export const sourceName = (s: Source) => SOURCES.find((x) => x.id === s)!.name;
 export const STAGE_TONE: Record<Stage, Tone> = { new: 'blue', called: 'grey', visit: 'amber', visited: 'grey', negotiating: 'amber', booked: 'green', lost: 'red' };
+/** In a chart: waiting for a call, in talks, booked or lost. Checked like the homes' colours, in the order they are stacked. */
+export const STAGE_COLOR: Record<Stage, string> = { new: '#3b6cf6', called: '#f08a24', visit: '#f08a24', visited: '#f08a24', negotiating: '#f08a24', booked: '#0f9f6e', lost: '#ec6a70' };
 export const ROLE_NAME = { owner: 'Owner', manager: 'Manager', sales: 'Sales' } as const;
 
 const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });

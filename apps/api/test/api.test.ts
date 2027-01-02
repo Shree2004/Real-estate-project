@@ -373,6 +373,7 @@ describe('enquiries', () => {
     const d = (await owner.get('/admin/dashboard')).body;
     assert.equal(d.weeks.reduce((n: number, w: { count: number }) => n + w.count, 0), 3);
     assert.equal(new Date(d.weeks[0].week).getUTCDay(), 1);
+    for (const s of ['new', 'booked', 'lost']) assert.equal(d.weeks.reduce((n: number, w: Record<string, number>) => n + w[s], 0), d.stages.find((x: { stage: string }) => x.stage === s)?.count ?? 0, s);
     assert.deepEqual(d.due.map((e: Enquiry) => e.name), ['Asha Test'], 'new for more than a day');
     assert.ok(d.latest.length > 0);
   });

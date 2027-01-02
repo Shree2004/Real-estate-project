@@ -206,7 +206,8 @@ export function enquiryRoutes(app: FastifyInstance, o: Tools) {
     const today = dayOf(now());
     // Weeks begin on Monday, in India.
     const monday = `date_trunc('week', %s + interval '330 minutes')::date`;
-    const weeks = await db.query<{ week: string; count: number }>(`select ${monday.replace('%s', "(e.created_at at time zone 'UTC')")} as week, count(*)::int as count from enquiries e where e.project_id = $1 and ${w.sql} group by 1 order by 1`, [PROJECT, ...w.values]);
+    const how = (stage: Stage) => `count(*) filter (where e.stage = '${stage}')::int as ${stage}`;
+    const weeks = await db.query<{ week: string; count: number; new: number; booked: number; lost: number }>(`select ${monday.replace('%s', "(e.created_at at time zone 'UTC')")} as week, count(*)::int as count, ${how('new')}, ${how('booked')}, ${how('lost')} from enquiries e where e.project_id = $1 and ${w.sql} group by 1 order by 1`, [PROJECT, ...w.values]);
     const stages = await db.query<{ stage: Stage; count: number }>(`select e.stage, count(*)::int as count from enquiries e where e.project_id = $1 and ${w.sql} group by 1`, [PROJECT, ...w.values]);
     const due = await db.query<Enquiry>(
       `${SELECT} where e.project_id = $1 and ${w.sql} and e.erased_at is null and e.stage not in ('booked', 'lost') and

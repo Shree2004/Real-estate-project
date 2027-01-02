@@ -60,11 +60,11 @@ function Side({ onGo, folded = false, onFold }: { onGo?: () => void; folded?: bo
               <Link to={p.to} onClick={onGo} title={folded ? p.name : undefined} aria-current={on ? 'page' : undefined} className={on ? `${row} bg-(--s-pick) font-medium` : quiet}>
                 <span className="relative">
                   <Icon name={p.icon} />
-                  {folded && news && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-(--s-act) ring-2 ring-white" />}
+                  {folded && news && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-[#2f5fe8] ring-2 ring-white" />}
                 </span>
                 {word(p.name)}
                 {!folded && news && (
-                  <span className="ml-auto min-w-6 rounded-[7px] bg-(--s-act) px-1.5 text-center text-[12px] leading-5 font-medium text-white tabular-nums" title={`${fresh} new`}>
+                  <span className="ml-auto min-w-6 rounded-[7px] bg-[#2f5fe8] px-1.5 text-center text-[12px] leading-5 font-medium text-white tabular-nums" title={`${fresh} new`}>
                     {count(fresh)}
                   </span>
                 )}

@@ -6,7 +6,7 @@ import { StatusTag } from './ui';
 const SIDE = 30;
 const GAP = 3;
 /** A window by its status, light enough for the number written in it. */
-const PANE = { available: { fill: '#9fe0c3', line: '#4dbb8f' }, hold: { fill: '#fbd08c', line: '#e39a35' }, sold: { fill: '#ffffff', line: '#d3d8df' } };
+const PANE = { available: { fill: '#9fe0c3', line: '#4dbb8f' }, hold: { fill: '#fbd08c', line: '#e39a35' }, sold: { fill: '#e6dffd', line: '#bcaaf5' } };
 
 interface Props {
   homes: AdminHome[];
@@ -25,7 +25,7 @@ interface Props {
 
 /**
  * Both towers from the front, standing on one ground line, a window to a home: green while it is
- * open, amber on hold, grey once sold. (The same homes are in the table, for reading and for the
+ * open, amber on hold, violet once sold. (The same homes are in the table, for reading and for the
  * keyboard.)
  */
 export function Facade({ homes, storey = 11, bay = 34, dim, chosen, onHome, onFloor, hint }: Props) {

@@ -31,6 +31,9 @@ const ICON = {
   save: 'M9 2.500v8.500M5.500 7.800 9 11.300l3.500-3.500M3 14.500h12',
   load: 'M9 11.500V3M5.500 6.200 9 2.700l3.500 3.500M3 14.500h12',
   menu: 'M3 5h12M3 9h12M3 13h12',
+  key: 'M6.200 15a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400zM8.500 9.500 14.500 3.500M11.500 6.500l2 2',
+  clock: 'M9 15.500a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM9 5.500V9l2.300 1.500',
+  go: 'M5.500 12.500l7-7M6.500 5.500h6v6',
   edit: 'M10.800 4.200 13.800 7.200 6.800 14.200 3.200 14.800 3.800 11.200zM9.500 15h5',
   side: 'M2.800 3.500h12.400v11H2.800zM7 3.500v11',
 };
@@ -111,6 +114,7 @@ const TONE: Record<Tone, string> = {
   amber: 'border-[#f5d9a6] bg-[#fff8ea] text-[#8f5208]',
   red: 'border-[#f6cdc7] bg-[#fef2f0] text-[#b42318]',
   blue: 'border-[#c3d9f7] bg-[#eff6ff] text-[#1f5fae]',
+  violet: 'border-[#d8cdfb] bg-[#f5f2ff] text-[#5b3fc4]',
   grey: 'border-[#dfe3e8] bg-[#f5f6f8] text-[#535a64]',
 };
 /** A word in its colour. */
@@ -127,8 +131,8 @@ export const StatusWord = ({ status }: { status: UnitStatus }) => (
   </span>
 );
 /** A person's first letter, in a circle. */
-export const Face = ({ name, className = 'size-9' }: { name: string; className?: string }) => (
-  <span className={`grid shrink-0 place-items-center rounded-full bg-(--s-pick) text-[13px] font-medium ${className}`} aria-hidden>
+export const Face = ({ name, tone, className = 'size-9' }: { name: string; tone?: Tone; className?: string }) => (
+  <span className={`grid shrink-0 place-items-center rounded-full text-[13px] font-medium ${tone ? `border ${TONE[tone]}` : 'bg-(--s-pick)'} ${className}`} aria-hidden>
     {name.trim()[0]?.toUpperCase()}
   </span>
 );
