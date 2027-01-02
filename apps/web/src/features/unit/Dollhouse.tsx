@@ -425,7 +425,8 @@ function Rig({ layout, command, onHeading }: { layout: UnitLayout; command: View
       smoothTime={0.55}
       draggingSmoothTime={0.12}
       mouseButtons={{ left: 1, middle: 0, right: 0, wheel: 16 }}
-      touches={{ one: 32, two: 1024, three: 0 }}
+      // (By camera-controls 3's numbers: one finger turns it, two fingers pinch and turn.)
+      touches={{ one: 64, two: 32768, three: 0 }}
       onChange={() => {
         touch();
         if (ref.current) onHeading?.(ref.current.azimuthAngle);
